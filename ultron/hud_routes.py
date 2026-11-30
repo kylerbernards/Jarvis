@@ -1,0 +1,156 @@
+"""Ultron's visual interface (the HUD): a full-screen page for the PC and iPhone.
+
+The page itself is public (it holds no data). Everything it shows comes from the
+token-protected endpoints below, using the same ULTRON_TOKEN as the launcher.
+
+  GET  /hud                           the interface (start-up, core, pop-up panels, mute, voice ID)
+  GET  /hud/{file}                    icons, app manifest
+  GET  /hud/api/state                 everything the brief shows             [token]
+  GET  /hud/api/panels                mail, calendar, reminders, weather      [token]
+  GET  /hud/api/week                  the next 7 days of events + weather     [token]
+  GET  /hud/api/mail/{uid}            one email in full (stays unread)       [token]
+  POST /hud/api/reminders/{uid}/done  tick off a reminder                    [token]
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Callable
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse, RedirectResponse
+
+from .agent import Brain
+
+HUD_DIR = Path(__file__).parent / "hud"
+STATE_CACHE_SECONDS = 45
+FILES = {
+    "manifest.webmanifest": "application/manifest+json",
+    "icon.svg": "image/svg+xml",
+    "icon-192.png": "image/png",
+    "icon-512.png": "image/png",
+    "apple-touch-icon.png": "image/png",
+}
+NO_CACHE = {"Cache-Control": "no-cache"}
+
+
+def sender_name(raw: str) -> str:
+    """'"Ava Martinez" <ava@x.com>' -> 'Ava Martinez' (falls back to the address)."""
+    name = raw.split("<")[0].strip().strip('"').strip()
+    if not name:
+        m = re.search(r"<([^>]+)>", raw)
+        name = (m.group(1) if m else raw).split("@")[0]
+    return name
+
+
+def _event(e: dict) -> dict:
+    return {k: e.get(k) for k in ("uid", "title", "start", "end", "all_day", "location")}
+
+
+def build_hud_router(brain: Brain, require_token: Callable) -> APIRouter:
+    svc = brain.svc
+    router = APIRouter()
+    cache: dict[str, Any] = {"at": 0.0, "data": None}
+    lock = asyncio.Lock()
+
+    def collect() -> dict:
+        data = svc.brief_data()
+        s = svc.settings
+        data["status"] = {"icloud": s.icloud_configured, "brain": bool(brain.client), "sms": s.sms_configured}
+        data["lessons"] = len(svc.store.lessons())
+        data["server_time"] = svc.now().isoformat(timespec="seconds")
+        data["timezone"] = s.timezone
+        return data
+
+    @router.get("/", include_in_schema=False)
+    def root() -> RedirectResponse:
+        return RedirectResponse("/hud")
+
+    @router.get("/hud", include_in_schema=False)
+    def hud_page() -> FileResponse:
+        return FileResponse(HUD_DIR / "app.html", media_type="text/html", headers=NO_CACHE)
+
+    panels_cache: dict[str, Any] = {"at": 0.0, "data": None}
+
+    def collect_panels() -> dict:
+        """What the pop-up panels show. Each part fails on its own (None = not available)."""
+        now = svc.now()
+        today = now.date()
+        out: dict[str, Any] = {"city": svc.settings.city, "now": now.isoformat(timespec="seconds"), "errors": []}
+
+        def attempt(key: str, fn: Callable[[], Any]) -> None:
+            try:
+                out[key] = fn()
+            except Exception as exc:  # NotConfigured or a network hiccup: that panel just says so
+                out[key] = None
+                out["errors"].append(f"{key}: {exc}")
+
+        attempt("mail", lambda: [{"uid": m["uid"], "from": sender_name(m.get("from", "")), "subject": m.get("subject", ""),
+                                  "date": m.get("date", ""), "snippet": m.get("snippet", "")[:160]}
+                                 for m in svc.mail.list_messages("INBOX", True, 12)])
+        attempt("today", lambda: [_event(e) for e in svc.calendar.events_for_day(today)])
+        attempt("tomorrow", lambda: [_event(e) for e in svc.calendar.events_for_day(today + timedelta(days=1))])
+        attempt("reminders", lambda: [{"uid": r["uid"], "title": r["title"], "due": r.get("due")}
+                                      for r in svc.calendar.reminders() if not r.get("completed")][:12])
+        attempt("hourly", svc._hourly_fn)
+        attempt("forecast", svc._weather_fn)
+        return out
+
+    @router.get("/hud/api/panels", dependencies=[Depends(require_token)])
+    async def panels(fresh: bool = False) -> dict:
+        if fresh or not panels_cache["data"] or time.monotonic() - panels_cache["at"] > STATE_CACHE_SECONDS:
+            panels_cache["data"] = await asyncio.to_thread(collect_panels)
+            panels_cache["at"] = time.monotonic()
+        return panels_cache["data"]
+
+    def collect_week() -> dict:
+        start = datetime.combine(svc.now().date(), datetime.min.time(), svc.tz)
+        out: dict[str, Any] = {"start": start.date().isoformat(), "events": None, "forecast": None}
+        try:
+            out["events"] = [_event(e) for e in svc.calendar.events(start, start + timedelta(days=7))]
+        except Exception:
+            pass
+        try:
+            out["forecast"] = svc._week_weather_fn()
+        except Exception:
+            pass
+        return out
+
+    @router.get("/hud/api/week", dependencies=[Depends(require_token)])
+    async def week() -> dict:
+        return await asyncio.to_thread(collect_week)
+
+    @router.get("/hud/api/mail/{uid}", dependencies=[Depends(require_token)])
+    async def mail_one(uid: str) -> dict:
+        try:
+            m = await asyncio.to_thread(svc.mail.read_message, uid)
+        except Exception as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"uid": m["uid"], "from": sender_name(m.get("from", "")), "address": m.get("from", ""),
+                "subject": m.get("subject", ""), "date": m.get("date", ""), "body": m.get("body", "")[:6000]}
+
+    @router.get("/hud/api/state", dependencies=[Depends(require_token)])
+    async def state(fresh: bool = False) -> dict:
+        async with lock:
+            if fresh or not cache["data"] or time.monotonic() - cache["at"] > STATE_CACHE_SECONDS:
+                cache["data"] = await asyncio.to_thread(collect)
+                cache["at"] = time.monotonic()
+            return cache["data"]
+
+    @router.post("/hud/api/reminders/{uid}/done", dependencies=[Depends(require_token)])
+    async def reminder_done(uid: str) -> dict:
+        text = await asyncio.to_thread(svc.complete_reminder, uid)
+        cache["data"] = None
+        return {"text": text}
+
+    @router.get("/hud/{name}", include_in_schema=False)
+    def hud_file(name: str) -> FileResponse:
+        if name not in FILES or not (HUD_DIR / name).exists():
+            raise HTTPException(status_code=404)
+        return FileResponse(HUD_DIR / name, media_type=FILES[name], headers=NO_CACHE)
+
+    return router

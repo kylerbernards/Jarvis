@@ -37,6 +37,30 @@ def weather(lat: float, lon: float, periods: int = 2, client: httpx.Client | Non
     return parse_forecast(forecast.json(), periods)
 
 
+def parse_hourly(data: dict, hours: int = 8) -> list[dict]:
+    out = []
+    for p in data.get("properties", {}).get("periods", [])[:hours]:
+        out.append({
+            "time": p.get("startTime", ""),
+            "temperature": p.get("temperature"),
+            "unit": p.get("temperatureUnit", "F"),
+            "summary": p.get("shortForecast", ""),
+            "rain_chance": (p.get("probabilityOfPrecipitation") or {}).get("value"),
+            "wind": p.get("windSpeed", ""),
+        })
+    return out
+
+
+def weather_hourly(lat: float, lon: float, hours: int = 8, client: httpx.Client | None = None) -> list[dict]:
+    """Hour-by-hour forecast for the next few hours (US National Weather Service)."""
+    c = client or httpx.Client(timeout=15, headers={"User-Agent": USER_AGENT, "Accept": "application/geo+json"})
+    point = c.get(f"https://api.weather.gov/points/{lat:.4f},{lon:.4f}")
+    point.raise_for_status()
+    forecast = c.get(point.json()["properties"]["forecastHourly"])
+    forecast.raise_for_status()
+    return parse_hourly(forecast.json(), hours)
+
+
 def parse_rss(xml_text: str, limit: int = 5) -> list[dict]:
     root = ET.fromstring(xml_text)
     out = []

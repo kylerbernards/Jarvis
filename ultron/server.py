@@ -2,6 +2,7 @@
 
 Endpoints
   GET  /health                 liveness check
+  GET  /hud                    the visual interface (see hud_routes.py)
   POST /brief                  startup brief (used by the clap launcher)      [token]
   POST /chat                   talk to Ultron                                  [token]
   POST /approvals/{id}/approve run a queued action                             [token]
@@ -28,6 +29,7 @@ from pydantic import BaseModel
 
 from .agent import Brain
 from .bridge import create_bridge
+from .hud_routes import build_hud_router
 from .oauth import OAuth, RequireBearer, build_router
 from .config import Settings, load_settings
 from .services import Ultron
@@ -209,6 +211,8 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
             return Response(status_code=204)
         reply = await asyncio.to_thread(handle_owner_text, brain, str(form.get("Body", "")))
         return sms_reply(reply)
+
+    app.include_router(build_hud_router(brain, require_token))
 
     oauth = OAuth(svc.store, settings.token, settings.public_base_url)
     app.include_router(build_router(oauth))

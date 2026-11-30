@@ -1,0 +1,246 @@
+<title>Ultron Core Shapes</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  /* Layout: sticky control bar, then a grid of numbered live mockups (3 across on desktop, 1 on phones). */
+  :root {
+    --void: #05060a; --card: #0b0d14; --text: #eef0f6; --muted: #8a90a2; --line: rgba(255,255,255,.1); --accent: #ff3b4a;
+    --display: "Chakra Petch", "Segoe UI", system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+    color-scheme: dark;
+  }
+  [hidden] { display: none !important; }
+  body { background: var(--void); color: var(--text); font-family: var(--display); }
+  .wrap { max-width: 1200px; margin: 0 auto; padding-block: 0 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--void); }
+  .bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: rgba(5,6,10,.92); backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--line); padding-block: 14px; margin-bottom: 20px; display: grid; gap: 10px; }
+  h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: .3em; text-transform: uppercase; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button { font: 500 12px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text); background: rgba(255,255,255,.05);
+    border: 1px solid var(--line); padding: 9px 14px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  button.primary { border-color: var(--accent); background: rgba(255,59,74,.16); }
+  button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  .sentence { font: 400 13px/1.6 var(--mono); color: var(--muted); min-height: 1.6em; }
+  .sentence span.on { color: #fff; text-shadow: 0 0 10px var(--accent); }
+  .hint { font: 400 12px/1.5 var(--mono); color: var(--muted); margin: 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); display: grid; grid-template-rows: auto auto; min-width: 0; }
+  .card canvas { width: 100%; aspect-ratio: 1; display: block; max-width: 100%; }
+  .meta { padding: 12px 14px 14px; display: grid; gap: 4px; border-top: 1px solid var(--line); }
+  .meta b { font-size: 15px; letter-spacing: .08em; }
+  .meta b i { font-style: normal; color: var(--accent); margin-right: 8px; font-variant-numeric: tabular-nums; }
+  .card.fresh { border-color: rgba(255,59,74,.5); }
+  .new { font: 500 10px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--accent); border: 1px solid var(--accent); padding: 1px 6px; margin-left: 8px; vertical-align: 2px; }
+  .meta p { margin: 0; font: 400 12px/1.5 var(--mono); color: var(--muted); }
+</style>
+
+<div class="wrap">
+  <div class="bar">
+    <h1>Ultron core shapes</h1>
+    <div class="row">
+      <button class="primary" type="button" id="talk">Make them talk</button>
+      <button type="button" data-pal="nova" aria-pressed="true">Blue / pink</button>
+      <button type="button" data-pal="red" aria-pressed="false">Red</button>
+    </div>
+    <div class="sentence" id="sentence" aria-live="polite"></div>
+    <p class="hint">Each shape jumps on every word Ultron says. Watch the lit word above to see them move together. Tell me the number you like best.</p>
+  </div>
+  <div class="grid" id="grid"></div>
+</div>
+
+<script>
+const LINE = "Good afternoon, Kyler. Your calendar is clear until three, and it looks like rain in Eugene tonight.";
+const PAL = {
+  nova: { hot: [235, 252, 255], mid: [70, 210, 255], edge: [255, 60, 200] },
+  red:  { hot: [255, 240, 232], mid: [255, 50, 50], edge: [255, 40, 130] },
+};
+let pal = PAL.nova;
+const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t].map(Math.round);
+const heat = (k) => k < 0.5 ? mix(pal.hot, pal.mid, k * 2) : mix(pal.mid, pal.edge, (k - 0.5) * 2);
+const R = (a, b) => a + Math.random() * (b - a);
+const wob = (a, t, s = 0) => Math.sin(a * 3 + t * 0.7 + s) * 0.5 + Math.sin(a * 5 - t * 1.1 + 1.3 + s) * 0.3 + Math.sin(a * 9 + t * 0.4 + 2 + s * 2) * 0.2;
+
+// ---------- the mockups. Each gets ctx, size S, and is drawn with (t, e) where e is the voice energy ----------
+const MOCKS = [
+  { name: "Nebula", desc: "A soft gas cloud with no hard edges. Puffs swell and glow on each word.", make(S) {
+    const puffs = Array.from({ length: 150 }, () => ({ a: R(0, 6.28), r: Math.pow(Math.random(), 0.7), f: R(0.05, 0.2), s: R(0, 9), size: R(0.08, 0.22) }));
+    return (c, t, e) => { for (const p of puffs) {
+      const ang = p.a + Math.sin(t * p.f + p.s) * 0.5, rr = p.r * S * 0.3 * (1 + 0.3 * wob(ang, t * 0.3, p.s)) * (1 + e * 0.25);
+      const x = S / 2 + Math.cos(ang) * rr * 1.25, y = S / 2 + Math.sin(ang) * rr * 0.85, sz = p.size * S * (1 + e * 0.5);
+      const g = c.createRadialGradient(x, y, 0, x, y, sz), col = heat(p.r);
+      g.addColorStop(0, rgba(col, 0.035 + e * 0.04)); g.addColorStop(1, rgba(col, 0));
+      c.fillStyle = g; c.fillRect(x - sz, y - sz, sz * 2, sz * 2); } }; } },
+  { name: "Thread ball", desc: "A loose ball of glowing yarn. The threads loosen and shiver as it talks.", make(S) {
+    const loops = Array.from({ length: 60 }, () => ({ ax: R(0, 6.28), ay: R(0, 6.28), az: R(0, 6.28), s: R(0, 9), k: R(0.7, 1.05) }));
+    return (c, t, e) => { c.lineWidth = 1; for (const l of loops) {
+      c.beginPath(); const rot = t * 0.08;
+      for (let i = 0; i <= 90; i++) { const u = (i / 90) * 6.283;
+        let x = Math.cos(u) * Math.cos(l.az), y = Math.sin(u), z = Math.cos(u) * Math.sin(l.az);
+        const ca = Math.cos(l.ax + rot), sa = Math.sin(l.ax + rot); [y, z] = [y * ca - z * sa, y * sa + z * ca];
+        const cb = Math.cos(l.ay), sb = Math.sin(l.ay); [x, z] = [x * cb + z * sb, -x * sb + z * cb];
+        const r = S * 0.32 * l.k * (1 + (0.06 + e * 0.18) * wob(u * 2, t * 0.6, l.s));
+        const px = S / 2 + x * r, py = S / 2 + y * r; i ? c.lineTo(px, py) : c.moveTo(px, py); }
+      c.strokeStyle = rgba(heat(l.k * 0.8), 0.18 + e * 0.15); c.stroke(); } }; } },
+  { name: "Plasma orb", desc: "A glowing liquid ball. Its surface ripples and bulges with each word.", make(S) {
+    return (c, t, e) => {
+      const g = c.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S * 0.34);
+      g.addColorStop(0, rgba(pal.hot, 0.9)); g.addColorStop(0.45, rgba(pal.mid, 0.35)); g.addColorStop(1, rgba(pal.edge, 0)); c.fillStyle = g; c.fillRect(0, 0, S, S);
+      for (let layer = 0; layer < 4; layer++) { c.beginPath();
+        for (let i = 0; i <= 160; i++) { const a = (i / 160) * 6.283, r = S * (0.22 + layer * 0.025) * (1 + (0.05 + e * 0.22) * wob(a, t * (0.5 + layer * 0.2), layer * 2));
+          const x = S / 2 + Math.cos(a) * r, y = S / 2 + Math.sin(a) * r; i ? c.lineTo(x, y) : c.moveTo(x, y); }
+        c.strokeStyle = rgba(heat(0.4 + layer * 0.18), 0.55 - layer * 0.1); c.lineWidth = 1.5; c.stroke(); } }; } },
+  { name: "Swarm", desc: "Thousands of tiny lights flocking in a loose shape. Each word scatters them outward.", make(S) {
+    const P = Array.from({ length: 1400 }, () => ({ x: S / 2 + R(-40, 40), y: S / 2 + R(-40, 40), vx: 0, vy: 0, a: R(0, 6.28), r: Math.pow(Math.random(), 0.6), s: R(0, 9) }));
+    let lastE = 0;
+    return (c, t, e) => { const kick = Math.max(0, e - lastE); lastE = e;
+      for (const p of P) { const ang = p.a + t * 0.05, rr = p.r * S * 0.28 * (1 + 0.35 * wob(ang, t * 0.25, p.s));
+        const tx = S / 2 + Math.cos(ang) * rr * 1.2, ty = S / 2 + Math.sin(ang) * rr * 0.9;
+        p.vx += (tx - p.x) * 0.004; p.vy += (ty - p.y) * 0.004;
+        if (kick > 0.05) { const dx = p.x - S / 2, dy = p.y - S / 2, d = Math.hypot(dx, dy) || 1; p.vx += (dx / d) * kick * R(2, 6); p.vy += (dy / d) * kick * R(2, 6); }
+        p.vx *= 0.93; p.vy *= 0.93; p.x += p.vx; p.y += p.vy;
+        c.fillStyle = rgba(heat(Math.min(1, Math.hypot(p.x - S / 2, p.y - S / 2) / (S * 0.36))), 0.7); c.fillRect(p.x, p.y, 1.6, 1.6); } }; } },
+  { name: "Ribbons", desc: "Luminous ribbons twisting slowly around each other. They stretch and flare as it speaks.", make(S) {
+    const rb = Array.from({ length: 7 }, (_, i) => ({ s: i * 1.7, f: R(0.6, 1.3), k: i / 6 }));
+    return (c, t, e) => { for (const r of rb) for (let w = 0; w < 10; w++) { c.beginPath();
+      for (let i = 0; i <= 120; i++) { const u = i / 120, ang = u * 6.283 * 1.5 + t * 0.15 * r.f + r.s;
+        const amp = S * (0.12 + e * 0.1) * Math.sin(u * 3.14159);
+        const x = S * 0.12 + u * S * 0.76, y = S / 2 + Math.sin(ang) * amp + Math.cos(ang * 0.7 + r.s) * amp * 0.4 + (w - 5) * 0.8;
+        i ? c.lineTo(x, y) : c.moveTo(x, y); }
+      c.strokeStyle = rgba(heat(r.k), 0.06 + e * 0.05); c.lineWidth = 1; c.stroke(); } }; } },
+  { name: "Voice wave", desc: "Layered waves of light. Flat and calm when quiet, rising with every word.", make(S) {
+    return (c, t, e) => { for (let L = 0; L < 6; L++) { c.beginPath();
+      for (let i = 0; i <= 200; i++) { const u = i / 200, env = Math.exp(-Math.pow((u - 0.5) * 3.2, 2));
+        const y = S / 2 + env * S * (0.03 + e * 0.22) * (Math.sin(u * (14 + L * 3) + t * (1.5 + L * 0.4) + L) * 0.7 + Math.sin(u * 31 - t * 2.1 + L) * 0.3);
+        i ? c.lineTo(u * S, y) : c.moveTo(u * S, y); }
+      c.strokeStyle = rgba(heat(L / 5), 0.55); c.lineWidth = 1.6; c.shadowColor = rgba(heat(L / 5), 1); c.shadowBlur = 10; c.stroke(); }
+      c.shadowBlur = 0; }; } },
+  { name: "Starburst", desc: "Fine filaments from a bright centre, like before, but softer. Spikes reach out on each word.", make(S) {
+    const F = Array.from({ length: 700 }, () => ({ a: R(0, 6.28), l: Math.pow(Math.random(), 0.6), s: R(0, 9) }));
+    return (c, t, e) => { c.lineWidth = 0.7; for (const f of F) {
+      const r = S * 0.36 * f.l * (1 + 0.3 * wob(f.a, t * 0.3) + e * 0.35 * (0.5 + 0.5 * Math.sin(f.s + t * 3)));
+      c.strokeStyle = rgba(heat(f.l), 0.16); c.beginPath(); c.moveTo(S / 2, S / 2); c.lineTo(S / 2 + Math.cos(f.a) * r, S / 2 + Math.sin(f.a) * r); c.stroke(); } }; } },
+  { name: "Storm cloud", desc: "A dark glowing fog. Every word sends a flash of lightning through it.", make(S) {
+    const bolts = [];
+    let lastE = 0;
+    function bolt() { const pts = [[S / 2 + R(-30, 30), S / 2 + R(-30, 30)]]; let a = R(0, 6.28);
+      for (let i = 0; i < 14; i++) { a += R(-0.7, 0.7); const p = pts[pts.length - 1]; pts.push([p[0] + Math.cos(a) * S * 0.025, p[1] + Math.sin(a) * S * 0.025]); }
+      bolts.push({ pts, life: 1 }); }
+    return (c, t, e) => {
+      for (let i = 0; i < 5; i++) { const x = S / 2 + Math.cos(t * 0.1 + i * 1.3) * S * 0.12, y = S / 2 + Math.sin(t * 0.13 + i * 2) * S * 0.08, r = S * 0.25;
+        const g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, rgba(heat(i / 5), 0.12 + e * 0.1)); g.addColorStop(1, rgba(pal.edge, 0)); c.fillStyle = g; c.fillRect(0, 0, S, S); }
+      if (e - lastE > 0.08) { bolt(); if (Math.random() < 0.5) bolt(); } lastE = e;
+      for (let i = bolts.length - 1; i >= 0; i--) { const b = bolts[i]; b.life -= 0.04; if (b.life <= 0) { bolts.splice(i, 1); continue; }
+        c.beginPath(); b.pts.forEach(([x, y], k) => k ? c.lineTo(x, y) : c.moveTo(x, y));
+        c.strokeStyle = rgba(pal.hot, b.life); c.lineWidth = 1.5; c.shadowColor = rgba(pal.mid, 1); c.shadowBlur = 12; c.stroke(); c.shadowBlur = 0; } }; } },
+  { name: "Liquid blob", desc: "A few glowing drops that merge and split. They bulge apart when it speaks.", make(S) {
+    const N = 90, img = new ImageData(N, N), off = new OffscreenCanvas(N, N), oc = off.getContext("2d");
+    const balls = Array.from({ length: 6 }, (_, i) => ({ s: i * 1.9, f: R(0.15, 0.35) }));
+    return (c, t, e) => {
+      const B = balls.map(b => [N / 2 + Math.sin(t * b.f + b.s) * N * (0.14 + e * 0.08), N / 2 + Math.cos(t * b.f * 1.3 + b.s) * N * (0.12 + e * 0.08), N * (0.065 + e * 0.02)]);
+      for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let v = 0; for (const [bx, by, br] of B) v += (br * br) / ((x - bx) ** 2 + (y - by) ** 2 + 1);
+        const col = heat(Math.max(0, 1 - (v - 0.6) * 0.5)), a = v < 0.6 ? Math.pow(v / 0.6, 3) * 0.35 : Math.min(0.85, 0.35 + (v - 0.6) * 0.6), i = (y * N + x) * 4;
+        img.data[i] = col[0]; img.data[i + 1] = col[1]; img.data[i + 2] = col[2]; img.data[i + 3] = a * 255; }
+      oc.putImageData(img, 0, 0); c.imageSmoothingEnabled = true; c.drawImage(off, 0, 0, S, S); }; } },
+];
+
+// shared yarn maths for the 2 + 4 mixes
+function yarn(S, n, scale) {
+  const loops = Array.from({ length: n }, () => ({ ax: R(0, 6.28), ay: R(0, 6.28), az: R(0, 6.28), s: R(0, 9), k: R(0.7, 1.05) }));
+  const at = (l, u, t, e) => { const rot = t * 0.08;
+    let x = Math.cos(u) * Math.cos(l.az), y = Math.sin(u), z = Math.cos(u) * Math.sin(l.az);
+    const ca = Math.cos(l.ax + rot), sa = Math.sin(l.ax + rot); [y, z] = [y * ca - z * sa, y * sa + z * ca];
+    const cb = Math.cos(l.ay), sb = Math.sin(l.ay); [x, z] = [x * cb + z * sb, -x * sb + z * cb];
+    const r = S * scale * l.k * (1 + (0.06 + e * 0.18) * wob(u * 2, t * 0.6, l.s));
+    return [S / 2 + x * r, S / 2 + y * r, z]; };
+  const drawLoops = (c, t, e, alpha) => { c.lineWidth = 1; for (const l of loops) { c.beginPath();
+    for (let i = 0; i <= 90; i++) { const [px, py] = at(l, (i / 90) * 6.283, t, e); i ? c.lineTo(px, py) : c.moveTo(px, py); }
+    c.strokeStyle = rgba(heat(l.k * 0.8), alpha + e * 0.12); c.stroke(); } };
+  return { loops, at, drawLoops };
+}
+MOCKS.push(
+  { name: "Thread swarm", fresh: true, desc: "Mix of 2 and 4. Tiny lights race along a ball of glowing threads. On each word the lights burst off the threads, then drift back.", make(S) {
+    const Y = yarn(S, 45, 0.31);
+    const P = Array.from({ length: 1300 }, () => ({ l: Y.loops[Math.floor(Math.random() * Y.loops.length)], u: R(0, 6.28), v: R(0.05, 0.25) * (Math.random() < 0.5 ? -1 : 1), ox: 0, oy: 0, vx: 0, vy: 0 }));
+    let lastE = 0;
+    return (c, t, e) => { const kick = Math.max(0, e - lastE); lastE = e;
+      Y.drawLoops(c, t, e, 0.1);
+      for (const p of P) { p.u += p.v * 0.016 * (1 + e * 2);
+        const [x, y, z] = Y.at(p.l, p.u, t, e);
+        if (kick > 0.05) { const dx = x - S / 2, dy = y - S / 2, d = Math.hypot(dx, dy) || 1; p.vx += (dx / d) * kick * R(1, 5); p.vy += (dy / d) * kick * R(1, 5); }
+        p.vx += -p.ox * 0.02; p.vy += -p.oy * 0.02; p.vx *= 0.9; p.vy *= 0.9; p.ox += p.vx; p.oy += p.vy;
+        const px = x + p.ox, py = y + p.oy, k = Math.min(1, Math.hypot(px - S / 2, py - S / 2) / (S * 0.36));
+        c.fillStyle = rgba(heat(k), 0.45 + 0.4 * (z + 1) / 2); c.fillRect(px, py, 1.7, 1.7); } }; } },
+  { name: "Swarm around yarn", fresh: true, desc: "Mix of 2 and 4. A loose flock of lights circles a tangled thread core. Each word loosens the threads and scatters the flock.", make(S) {
+    const Y = yarn(S, 35, 0.2);
+    const P = Array.from({ length: 1500 }, () => ({ x: S / 2 + R(-40, 40), y: S / 2 + R(-40, 40), vx: 0, vy: 0, a: R(0, 6.28), r: 0.45 + Math.pow(Math.random(), 0.8) * 0.55, s: R(0, 9) }));
+    let lastE = 0;
+    return (c, t, e) => { const kick = Math.max(0, e - lastE); lastE = e;
+      Y.drawLoops(c, t, e * 1.4, 0.16);
+      for (const p of P) { const ang = p.a + t * 0.06, rr = p.r * S * 0.36 * (1 + 0.3 * wob(ang, t * 0.25, p.s));
+        const tx = S / 2 + Math.cos(ang) * rr * 1.15, ty = S / 2 + Math.sin(ang) * rr * 0.95;
+        p.vx += (tx - p.x) * 0.004; p.vy += (ty - p.y) * 0.004;
+        if (kick > 0.05) { const dx = p.x - S / 2, dy = p.y - S / 2, d = Math.hypot(dx, dy) || 1; p.vx += (dx / d) * kick * R(2, 6); p.vy += (dy / d) * kick * R(2, 6); }
+        p.vx *= 0.93; p.vy *= 0.93; p.x += p.vx; p.y += p.vy;
+        c.fillStyle = rgba(heat(Math.min(1, Math.hypot(p.x - S / 2, p.y - S / 2) / (S * 0.4))), 0.7); c.fillRect(p.x, p.y, 1.6, 1.6); } }; } },
+);
+
+// ---------- cards ----------
+const grid = document.getElementById("grid"), cards = [];
+MOCKS.forEach((m, i) => {
+  const el = document.createElement("article"); el.className = "card";
+  el.innerHTML = `<canvas aria-label="${m.name} mockup"></canvas><div class="meta"><b><i>${String(i + 1).padStart(2, "0")}</i>${m.name}${m.fresh ? ' <span class="new">New</span>' : ""}</b><p>${m.desc}</p></div>`;
+  if (m.fresh) { el.classList.add("fresh"); grid.insertBefore(el, grid.querySelector(".card:not(.fresh)")); } else grid.appendChild(el);
+  const cv = el.querySelector("canvas"), c = cv.getContext("2d");
+  cards.push({ m, cv, c, draw: null, S: 0, visible: true });
+});
+function size() { for (const k of cards) { const S = Math.round(k.cv.clientWidth * Math.min(devicePixelRatio, 2)); if (S !== k.S) { k.S = S; k.cv.width = k.cv.height = S; k.draw = k.m.make(S); } } }
+addEventListener("resize", size); size();
+const io = new IntersectionObserver((es) => es.forEach(en => { const k = cards.find(k => k.cv === en.target); if (k) k.visible = en.isIntersecting; }));
+cards.forEach(k => io.observe(k.cv));
+
+// ---------- voice: energy jumps on every word, then settles ----------
+let energy = 0, kick = 0;
+function word() { kick = 1; }
+const sentenceEl = document.getElementById("sentence");
+const words = LINE.split(" ");
+sentenceEl.innerHTML = words.map(w => `<span>${w}</span>`).join(" ");
+function light(i) { [...sentenceEl.children].forEach((s, k) => s.classList.toggle("on", k === i)); }
+let busy = false;
+document.getElementById("talk").addEventListener("click", () => {
+  if (busy) return; busy = true;
+  let wi = -1, usedBoundary = false, timer = null;
+  const step = () => { wi++; if (wi >= words.length) { light(-1); busy = false; return; } light(wi); word(); timer = setTimeout(step, 180 + words[wi].length * 45); };
+  if ("speechSynthesis" in window) {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(LINE); u.rate = 0.95;
+    const v = speechSynthesis.getVoices().find(v => /en-GB/i.test(v.lang)) || null; if (v) u.voice = v;
+    u.onboundary = (ev) => { if (ev.name && ev.name !== "word") return; usedBoundary = true; clearTimeout(timer);
+      const idx = LINE.slice(0, ev.charIndex).split(" ").length - 1; light(idx); word(); };
+    u.onend = () => { light(-1); busy = false; };
+    u.onerror = () => { if (!usedBoundary) step(); };
+    speechSynthesis.speak(u);
+    setTimeout(() => { if (!usedBoundary && wi < 0) step(); }, 700);
+  } else step();
+});
+document.querySelectorAll("[data-pal]").forEach(b => b.addEventListener("click", () => {
+  pal = PAL[b.dataset.pal]; document.querySelectorAll("[data-pal]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+}));
+
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let last = performance.now();
+function frame(ms) {
+  const dt = Math.min((ms - last) / 1000, 0.05); last = ms; const t = ms / 1000 * (reduce ? 0.4 : 1);
+  kick = Math.max(0, kick - dt * 4.5);
+  energy += ((busy ? 0.25 : 0) + kick * 0.75 - energy) * Math.min(1, dt * 12);
+  for (const k of cards) { if (!k.visible || !k.draw) continue;
+    k.c.globalCompositeOperation = "source-over"; k.c.fillStyle = "#07080d"; k.c.fillRect(0, 0, k.S, k.S);
+    k.c.globalCompositeOperation = "lighter"; k.draw(k.c, t, energy); }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
