@@ -212,17 +212,26 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
 
 
 def main() -> None:
+    """Start the server.
+
+    Railway's health check uses $PORT, while the public web address may be set to
+    port 8000. Listen on both so the address always reaches Ultron.
+    """
     import os
+    import socket
 
     import uvicorn
 
-    uvicorn.run(
-        create_app(),
-        host="0.0.0.0",
-        port=int(os.environ.get("PORT", "8000")),
-        proxy_headers=True,
-        forwarded_allow_ips="*",  # Railway's proxy terminates HTTPS
-    )
+    ports = sorted({int(os.environ.get("PORT", "8000")), 8000})
+    sockets = []
+    for port in ports:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("0.0.0.0", port))
+        sockets.append(sock)
+    print(f"Ultron listening on port(s) {', '.join(map(str, ports))}", flush=True)
+    config = uvicorn.Config(create_app(), proxy_headers=True, forwarded_allow_ips="*")  # Railway terminates HTTPS
+    uvicorn.Server(config).run(sockets=sockets)
 
 
 if __name__ == "__main__":
