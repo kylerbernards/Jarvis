@@ -52,6 +52,55 @@ def test_mcp_bridge_lists_tools():
         r = c.post(f"/mcp/{TOKEN}/", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers=headers)
         assert r.status_code == 200, r.text
         assert "startup_brief" in r.text and "approve_action" in r.text
-        assert c.post("/mcp/wrong-token/", json=init, headers=headers).status_code == 404
+        assert c.post("/mcp/wrong-token/", json=init, headers=headers).status_code == 401
         r = c.post(f"/mcp/{TOKEN}", json=init, headers=headers, follow_redirects=False)
         assert r.status_code == 200, r.text
+
+
+def test_oauth_connector_flow():
+    import base64
+    import hashlib
+    from urllib.parse import parse_qs, urlparse
+
+    app, _, _ = build()
+    headers = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
+    with TestClient(app) as c:
+        r = c.post("/mcp", json=init, headers=headers)
+        assert r.status_code == 401 and "resource_metadata" in r.headers["www-authenticate"]
+        assert c.get("/.well-known/oauth-protected-resource").json()["authorization_servers"]
+        meta = c.get("/.well-known/oauth-authorization-server").json()
+        assert meta["registration_endpoint"].endswith("/register")
+        cb = "https://claude.ai/api/mcp/auth_callback"
+        reg = c.post("/register", json={"redirect_uris": [cb], "client_name": "Claude"})
+        assert reg.status_code == 201
+        cid = reg.json()["client_id"]
+        verifier = "v" * 50
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        q = {"response_type": "code", "client_id": cid, "redirect_uri": cb, "state": "s1",
+             "code_challenge": challenge, "code_challenge_method": "S256"}
+        assert c.get("/authorize", params=q).status_code == 200
+        form = {k: v for k, v in q.items() if k != "response_type"}
+        bad = c.post("/authorize", data={**form, "owner_key": "nope"}, follow_redirects=False)
+        assert bad.status_code == 401
+        ok = c.post("/authorize", data={**form, "owner_key": TOKEN}, follow_redirects=False)
+        assert ok.status_code == 302
+        loc = urlparse(ok.headers["location"])
+        params = parse_qs(loc.query)
+        assert params["state"] == ["s1"]
+        code = params["code"][0]
+        tok = c.post("/token", data={"grant_type": "authorization_code", "code": code, "client_id": cid,
+                                     "redirect_uri": cb, "code_verifier": verifier})
+        assert tok.status_code == 200, tok.text
+        access = tok.json()["access_token"]
+        # code can't be reused
+        assert c.post("/token", data={"grant_type": "authorization_code", "code": code, "client_id": cid,
+                                      "redirect_uri": cb, "code_verifier": verifier}).status_code == 400
+        auth = {**headers, "Authorization": f"Bearer {access}"}
+        assert c.post("/mcp", json=init, headers=auth).status_code == 200
+        r = c.post("/mcp/", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers=auth)
+        assert "startup_brief" in r.text
+        ref = c.post("/token", data={"grant_type": "refresh_token", "refresh_token": tok.json()["refresh_token"],
+                                     "client_id": cid})
+        assert ref.status_code == 200 and ref.json()["access_token"] != access
