@@ -383,11 +383,11 @@ float hit(vec3 d, float seed, out float fly){
   float sh = 0.; fly = 0.;
   for (int i = 0; i < ${SLOTS}; i++) {
     float age = uTime - uBurst[i].w; if (age < 0. || age > 4.) continue;
-    float lean = 0.35 + 0.65 * max(dot(d, uBurst[i].xyz), 0.);          // each word leans a different way
-    float pick = step(0.35, h1(seed * 13.7 + uBurst[i].w * 3.1));        // and moves a different set of lights
-    float a = uBurstAmp[i] * lean;
-    sh  += a * (1. - exp(-age * 7.)) * exp(-age * 1.7);
-    fly += a * pick * (0.4 + 0.8 * h1(seed + uBurst[i].w)) * (1. - exp(-age * 5.)) * exp(-age * 1.4);
+    float env = (1. - exp(-age * 7.)) * exp(-age * 1.7);
+    float spot = pow(max(dot(d, uBurst[i].xyz), 0.), 5.);               // one small patch, in a new place each word
+    float pick = step(0.72, h1(seed * 13.7 + uBurst[i].w * 3.1));        // plus a few random threads / lights
+    sh  += uBurstAmp[i] * (spot * 0.8 + pick * 0.6) * env;
+    fly += uBurstAmp[i] * pick * (0.4 + 0.8 * h1(seed + uBurst[i].w)) * (1. - exp(-age * 5.)) * exp(-age * 1.4);
   }
   return sh;
 }
@@ -397,7 +397,7 @@ vec3 loopPoint(vec4 L, float s, float u, out vec3 dir, out float shiver){
   p = vec3(p.x, p.y * cos(ax) - p.z * sin(ax), p.y * sin(ax) + p.z * cos(ax));
   p = vec3(p.x * cos(ay) + p.z * sin(ay), p.y, -p.x * sin(ay) + p.z * cos(ay));
   dir = p; float fly; shiver = hit(p, s, fly);
-  float r = RAD * L.w * uBreath * (1. + flowField(p) * (0.6 + 0.4 * L.w) * (1. + uTalk * 0.15) + shiver * 0.3 + 0.02 * wob(u * 2., uTime * 0.3, s));
+  float r = RAD * L.w * uBreath * (1. + flowField(p) * (0.6 + 0.4 * L.w) * 1. + shiver * 0.22 + (0.02 + shiver * 0.14) * wob(u * 3., uTime * (0.3 + shiver), s));
   return p * r;
 }
 vec3 heat(float k){ return mix(mix(uHot, uMid, smoothstep(0.0, 0.55, k)), uEdge, smoothstep(0.55, 1.0, k)); }
@@ -587,7 +587,7 @@ function burstFrame(now, dt) {
   uniforms.uTime.value = now; uniforms.uTalk.value = talkLevel;
   // uneven breathing: three slow rhythms that never line up
   let recent = 0; for (let i = 0; i < SLOTS; i++) { const age = now - uniforms.uBurst.value[i].w; if (age >= 0 && age < 1.5) recent += uniforms.uBurstAmp.value[i] * (1 - Math.exp(-age * 7)) * Math.exp(-age * 1.7); }
-  uniforms.uBreath.value = 1 + recent * 0.07 + Math.sin(now * 0.31) * 0.025 + Math.sin(now * 0.53 + 1.7) * 0.015 + Math.sin(now * 0.89 + 4.1) * 0.008;
+  uniforms.uBreath.value = 1 + Math.sin(now * 0.31) * 0.025 + Math.sin(now * 0.53 + 1.7) * 0.015 + Math.sin(now * 0.89 + 4.1) * 0.008;
   uniforms.uSpin.value += dt * (0.04 + 0.025 * Math.sin(now * 0.13) + talkLevel * 0.03);
 
   if (!drag.on) { drag.vx *= 0.95; drag.vy *= 0.95; }
