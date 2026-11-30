@@ -388,9 +388,9 @@ float spots(vec3 d){
 }
 vec3 body(vec3 p){
   vec3 q = p * .42;
-  vec3 w = vec3(snoise(q + vec3(uTime * .08, 0., 0.)), snoise(q + vec3(5.2, uTime * .07, 1.3)), snoise(q + vec3(2.1, 7.7, uTime * .06))) * .45;
+  vec3 w = vec3(snoise(q + vec3(uTime * .11, 0., 0.)), snoise(q + vec3(5.2, uTime * .095, 1.3)), snoise(q + vec3(2.1, 7.7, uTime * .085))) * .55;
   vec3 d = normalize(p);
-  return p + w + d * spots(d) * .6;
+  return p + w + d * spots(d) * .8;
 }
 float h1(float n){ return fract(sin(n * 127.1) * 43758.5453); }
 float wob(float a, float t, float s){ return sin(a*3.+t*.7+s)*.5 + sin(a*5.-t*1.1+1.3+s)*.3 + sin(a*9.+t*.4+2.+s*2.)*.2; }
