@@ -351,107 +351,133 @@ const PALETTES = {
   red:  { hot: "#fff1ea", mid: "#ff2d2d", edge: "#ff1f7a", ring: "#ff4a4a" },
   nova: { hot: "#f2ffff", mid: "#3fd6ff", edge: "#ff2fc4", ring: "#58e1ff" },
 };
+// The cloud is a jumble of puffs. Each puff wanders, breathes and reacts on its own,
+// so the shape is never round and never moves the same way twice.
+const LOBES = 9;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const lobes = Array.from({ length: LOBES }, (_, i) => {
+  const a = Math.random() * Math.PI * 2, r = i === 0 ? 0 : rnd(0.45, 1.25);
+  return {
+    base: new THREE.Vector3(Math.cos(a) * r * 1.25, Math.sin(a) * r * 0.85, rnd(-0.5, 0.5)),
+    size: i === 0 ? 1.05 : rnd(0.5, 0.95),
+    f: [rnd(0.03, 0.09), rnd(0.03, 0.09), rnd(0.02, 0.06), rnd(0.04, 0.11)],   // own slow rhythms
+    p: [rnd(0, 6.3), rnd(0, 6.3), rnd(0, 6.3), rnd(0, 6.3)],
+    amp: 0, target: 0, mood: rnd(0.6, 1.4),
+  };
+});
 const uniforms = {
-  uTime: { value: 0 }, uAmp: { value: 0 }, uRipple: { value: 9 }, uPointer: { value: new THREE.Vector3(0, 0, 1) }, uPointerOn: { value: 0 },
+  uTime: { value: 0 }, uAmp: { value: 0 },
+  uLobePos: { value: lobes.map(() => new THREE.Vector3()) },
+  uLobeSize: { value: lobes.map(l => l.size) },
+  uLobeAmp: { value: lobes.map(() => 0) },
   uHot: { value: new THREE.Color() }, uMid: { value: new THREE.Color() }, uEdge: { value: new THREE.Color() },
 };
-// shared shape: how far a ray reaches in direction d right now
 const SHAPE = NOISE + `
-uniform float uTime, uAmp, uRipple, uPointerOn; uniform vec3 uPointer;
-float reach(vec3 d, float seed){
-  float n  = snoise(d * 1.4 + vec3(0., 0., uTime * 0.04));
-  float n2 = snoise(d * 3.6 + vec3(uTime * 0.07, seed * 0.1, 0.));
-  float talk = uAmp * (0.6 + 0.5 * snoise(d * 1.8 + vec3(0., uTime * 0.6, 0.)));
-  float pull = pow(max(dot(d, uPointer), 0.), 10.) * 0.55 * uPointerOn;
-  float ripple = exp(-uRipple * 4.) * 0.4 * (0.6 + 0.4 * snoise(d * 5. + uRipple));
-  return 1.0 + 0.32 * n + 0.12 * n2 + talk + pull + ripple;
-}`;
+uniform float uTime, uAmp; uniform vec3 uLobePos[${LOBES}]; uniform float uLobeSize[${LOBES}], uLobeAmp[${LOBES}];
+uniform vec3 uHot, uMid, uEdge;
+// where a point of puff L, direction d, depth r sits right now
+vec3 place(float L, vec3 d, float r, float seed){
+  int i = int(L + 0.5);
+  float n  = snoise(d * 1.3 + vec3(L * 3.1, 0., uTime * (0.03 + L * 0.004)));
+  float n2 = snoise(d * 3.1 + vec3(uTime * 0.05, L * 7.7, seed * 0.05));
+  float amp = uLobeAmp[i];
+  float kick = amp * (0.7 + 0.6 * snoise(d * 2.2 + vec3(L, uTime * 0.35, 0.)));
+  float reach = (1.0 + 0.38 * n + 0.14 * n2 + kick) * uLobeSize[i];
+  return uLobePos[i] + d * r * reach;
+}
+vec3 heat(vec3 p){ float k = clamp(length(p) / 2.1, 0., 1.); return mix(mix(uHot, uMid, smoothstep(0.0, 0.4, k)), uEdge, smoothstep(0.45, 0.95, k)); }`;
 
 const burstScene = new THREE.Scene();
 const burstCam = new THREE.PerspectiveCamera(40, 1, 0.1, 200);
-const burst = new THREE.Group(); burstScene.add(burst);
+const burst = new THREE.Group(); burst.scale.setScalar(1.75); burstScene.add(burst);
+const randDir = () => { const u = rnd(-1, 1), th = rnd(0, Math.PI * 2), s = Math.sqrt(1 - u * u); return new THREE.Vector3(s * Math.cos(th), s * Math.sin(th), u); };
+const pickLobe = () => Math.random() < 0.22 ? 0 : 1 + Math.floor(Math.random() * (LOBES - 1));
 
-// fibres: radial strands, crossing chords and a crumpled outer skin
+// tangled threads: inside puffs, and strung between neighbouring puffs
 {
-  const rnd = (a, b) => a + Math.random() * (b - a);
-  const randDir = () => { const u = rnd(-1, 1), th = rnd(0, Math.PI * 2), s = Math.sqrt(1 - u * u); return new THREE.Vector3(s * Math.cos(th), s * Math.sin(th), u); };
-  const near = (d, spread) => d.clone().add(randDir().multiplyScalar(spread)).normalize();
-  const dirs = [], rads = [], seeds = [];
-  const add = (n, rA, rB, spread) => { for (let i = 0; i < n; i++) {
-    const a = randDir(), b = near(a, spread), sd = Math.random() * 10;
-    dirs.push(a.x, a.y, a.z, b.x, b.y, b.z); rads.push(rnd(...rA), rnd(...rB)); seeds.push(sd, sd); } };
-  add(3200, [0.02, 0.35], [0.45, 1.0], 0.35);   // strands from the hot centre
-  add(2600, [0.25, 0.9], [0.25, 0.95], 0.9);    // threads crossing the cloud
-  add(2600, [0.8, 1.05], [0.82, 1.12], 0.22);   // crumpled pink skin
-  const N = rads.length, g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 3), 3));
-  g.setAttribute("aDir", new THREE.Float32BufferAttribute(dirs, 3));
-  g.setAttribute("aR", new THREE.Float32BufferAttribute(rads, 1));
-  g.setAttribute("aSeed", new THREE.Float32BufferAttribute(seeds, 1));
+  const dir = [], rr = [], lob = [], seed = [];
+  const push = (d, r, L, s) => { dir.push(d.x, d.y, d.z); rr.push(r); lob.push(L); seed.push(s); };
+  for (let i = 0; i < 9000; i++) {
+    const L = pickLobe(), a = randDir(), s = rnd(0, 10);
+    const bridge = Math.random() < 0.25;
+    const L2 = bridge ? pickLobe() : L;
+    const b = bridge ? randDir() : a.clone().add(randDir().multiplyScalar(rnd(0.2, 0.9))).normalize();
+    push(a, Math.pow(Math.random(), 0.8), L, s); push(b, Math.pow(Math.random(), 0.5), L2, s);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(rr.length * 3), 3));
+  g.setAttribute("aDir", new THREE.Float32BufferAttribute(dir, 3)); g.setAttribute("aR", new THREE.Float32BufferAttribute(rr, 1));
+  g.setAttribute("aLobe", new THREE.Float32BufferAttribute(lob, 1)); g.setAttribute("aSeed", new THREE.Float32BufferAttribute(seed, 1));
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 10);
   const m = new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: SHAPE + `
-      attribute vec3 aDir; attribute float aR, aSeed; uniform vec3 uHot, uMid, uEdge; varying vec3 vCol; varying float vA;
+      attribute vec3 aDir; attribute float aR, aLobe, aSeed; varying vec3 vCol; varying float vA;
       void main(){
-        float wob = 1. + 0.05 * snoise(aDir * 4. + vec3(uTime * 0.12, aSeed * 0.1, 0.));
-        float rad = aR * reach(aDir, aSeed) * wob * 2.6;
-        vCol = mix(mix(uHot, uMid, smoothstep(0.0, 0.25, aR)), uEdge, smoothstep(0.5, 0.9, aR));
-        vA = (0.008 + 0.032 * smoothstep(0.15, 0.6, aR) + 0.02 * smoothstep(0.75, 1.0, aR)) * (1. + uAmp * 0.8);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(aDir * rad, 1.);
+        vec3 p = place(aLobe, aDir, aR, aSeed);
+        vCol = heat(p);
+        vA = (0.008 + 0.04 * smoothstep(0.2, 0.8, aR)) * (1. + uLobeAmp[int(aLobe + 0.5)] * 1.5);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.);
       }`,
     fragmentShader: `varying vec3 vCol; varying float vA; void main(){ gl_FragColor = vec4(vCol * vA, 1.); }` });
   burst.add(new THREE.LineSegments(g, m));
 }
-// sparks riding the outer edge
-// soft haze that makes it read as a cloud
-{
-  const N = 2600, dir = new Float32Array(N * 3), rr = new Float32Array(N), seed = new Float32Array(N);
-  for (let i = 0; i < N; i++) { const u = Math.random() * 2 - 1, th = Math.random() * Math.PI * 2, s = Math.sqrt(1 - u * u);
-    dir.set([s * Math.cos(th), s * Math.sin(th), u], i * 3); rr[i] = Math.pow(Math.random(), 0.6) * 1.05; seed[i] = Math.random() * 10; }
+// soft haze and drifting motes
+function cloudPoints(n, sizeMin, sizeMax, alpha, rPow, fragment) {
+  const dir = new Float32Array(n * 3), rr = new Float32Array(n), lob = new Float32Array(n), seed = new Float32Array(n);
+  for (let i = 0; i < n; i++) { dir.set(randDir().toArray(), i * 3); rr[i] = Math.pow(Math.random(), rPow); lob[i] = pickLobe(); seed[i] = rnd(0, 10); }
   const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 3), 3));
-  g.setAttribute("aDir", new THREE.BufferAttribute(dir, 3)); g.setAttribute("aR", new THREE.BufferAttribute(rr, 1)); g.setAttribute("aSeed", new THREE.BufferAttribute(seed, 1));
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  g.setAttribute("aDir", new THREE.BufferAttribute(dir, 3)); g.setAttribute("aR", new THREE.BufferAttribute(rr, 1));
+  g.setAttribute("aLobe", new THREE.BufferAttribute(lob, 1)); g.setAttribute("aSeed", new THREE.BufferAttribute(seed, 1));
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 10);
   const m = new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: SHAPE + `
-      attribute vec3 aDir; attribute float aR, aSeed; uniform vec3 uHot, uMid, uEdge; varying vec3 vCol; varying float vA;
+      attribute vec3 aDir; attribute float aR, aLobe, aSeed; varying vec3 vCol; varying float vA;
       void main(){
-        vec3 drift = vec3(snoise(aDir * 2. + vec3(uTime * 0.03, aSeed, 0.)), snoise(aDir * 2. + vec3(aSeed, uTime * 0.03, 0.)), 0.) * 0.08;
-        float rad = aR * reach(aDir, aSeed) * 2.6;
-        vCol = mix(mix(uHot, uMid, smoothstep(0.0, 0.35, aR)), uEdge, smoothstep(0.5, 0.95, aR));
-        vA = 0.05 * (1. - 0.4 * aR) * (1. + uAmp * 0.6);
-        vec4 mv = modelViewMatrix * vec4((normalize(aDir + drift)) * rad, 1.);
-        gl_PointSize = (40. + 50. * fract(aSeed * 3.7)) * (10. / -mv.z);
+        vec3 drift = vec3(snoise(aDir + vec3(uTime * 0.02, aSeed, 0.)), snoise(aDir + vec3(aSeed, uTime * 0.02, 1.)), snoise(aDir + vec3(2., aSeed, uTime * 0.02))) * 0.12;
+        vec3 p = place(aLobe, normalize(aDir + drift), aR, aSeed);
+        vCol = heat(p);
+        vA = ${alpha.toFixed(3)} * (1. + uLobeAmp[int(aLobe + 0.5)] * 1.2) * (0.6 + 0.4 * sin(uTime * (0.2 + fract(aSeed) * 0.5) + aSeed * 6.));
+        vec4 mv = modelViewMatrix * vec4(p, 1.);
+        gl_PointSize = (${sizeMin.toFixed(1)} + ${(sizeMax - sizeMin).toFixed(1)} * fract(aSeed * 3.7)) * (10. / -mv.z);
         gl_Position = projectionMatrix * mv;
       }`,
-    fragmentShader: `varying vec3 vCol; varying float vA; void main(){ float d = length(gl_PointCoord - .5) * 2.; float a = exp(-d * d * 3.5) * (1. - d); gl_FragColor = vec4(vCol * vA * max(a, 0.), 1.); }` });
+    fragmentShader: `varying vec3 vCol; varying float vA; void main(){ ${fragment} }` });
   burst.add(new THREE.Points(g, m));
 }
-const sparks = (() => {
-  const N = 5000, dir = new Float32Array(N * 3), seed = new Float32Array(N);
-  for (let i = 0; i < N; i++) { const u = Math.random() * 2 - 1, th = Math.random() * Math.PI * 2, s = Math.sqrt(1 - u * u);
-    dir.set([s * Math.cos(th), s * Math.sin(th), u], i * 3); seed[i] = Math.random() * 10; }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 3), 3));
-  g.setAttribute("aDir", new THREE.BufferAttribute(dir, 3)); g.setAttribute("aSeed", new THREE.BufferAttribute(seed, 1));
-  const m = new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: SHAPE + `
-      attribute vec3 aDir; attribute float aSeed; uniform vec3 uHot, uEdge; varying vec3 vCol; varying float vA;
-      void main(){
-        float f = fract(aSeed * 7.13 + uTime * (0.012 + fract(aSeed) * 0.02));
-        float rad = (0.3 + f * 1.15) * reach(aDir, aSeed) * 2.6;
-        vCol = mix(uHot, uEdge, f); vA = (1. - f) * 0.12;
-        vec4 mv = modelViewMatrix * vec4(aDir * rad, 1.);
-        gl_PointSize = (1.5 + 2.5 * (1. - f)) * (12. / -mv.z);
-        gl_Position = projectionMatrix * mv;
-      }`,
-    fragmentShader: `varying vec3 vCol; varying float vA; void main(){ vec2 c = gl_PointCoord - .5; float a = smoothstep(.5, 0., length(c)); gl_FragColor = vec4(vCol * vA * a, 1.); }` });
-  const pts = new THREE.Points(g, m); burst.add(pts); return pts;
-})();
-// hot centre
+cloudPoints(2600, 40, 110, 0.016, 0.55, `float d = length(gl_PointCoord - .5) * 2.; float a = exp(-d * d * 3.5) * max(1. - d, 0.); gl_FragColor = vec4(vCol * vA * a, 1.);`);
+cloudPoints(3500, 1.5, 4, 0.35, 0.5, `vec2 c = gl_PointCoord - .5; float a = smoothstep(.5, 0., length(c)); gl_FragColor = vec4(vCol * vA * a, 1.);`);
+// hot heart that wanders a little inside the cloud
 const burstGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: radialTexture([[0, 1], [0.12, 0.85], [0.35, 0.25], [1, 0]]), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-burstGlow.material.opacity = 0.7; burstGlow.scale.set(2, 2, 1); burstScene.add(burstGlow);
+burstGlow.material.opacity = 0.35; burst.add(burstGlow);
+
+// moods: every so often a random puff stirs on its own, even in silence
+let nextStir = 2;
+function stir(now, speakingNow) {
+  if (now < nextStir) return;
+  const l = lobes[Math.floor(Math.random() * LOBES)];
+  l.target = Math.max(l.target, speakingNow ? rnd(0.15, 0.3) : rnd(0.08, 0.22));
+  nextStir = now + (speakingNow ? rnd(0.15, 0.5) : rnd(2.5, 7));
+}
+// a spoken word lights one to three puffs, chosen fresh every time
+function wordPulse() {
+  const n = 1 + Math.floor(Math.random() * 3);
+  for (let k = 0; k < n; k++) { const l = lobes[Math.floor(Math.random() * LOBES)]; l.target = Math.max(l.target, rnd(0.25, 0.65) * l.mood); }
+}
+function updateLobes(now, dt) {
+  lobes.forEach((l, i) => {
+    const w = (k, s) => Math.sin(now * l.f[k] * 6.283 + l.p[k]) * s;
+    uniforms.uLobePos.value[i].set(l.base.x + w(0, 0.35) + w(3, 0.12), l.base.y + w(1, 0.3) + w(3, 0.1), l.base.z + w(2, 0.3));
+    l.target *= Math.pow(0.25, dt);                       // each puff relaxes at its own pace
+    l.amp += (l.target - l.amp) * Math.min(1, dt * (2.2 + l.mood));
+    uniforms.uLobeAmp.value[i] = l.amp;
+    uniforms.uLobeSize.value[i] = l.size * (1 + Math.sin(now * l.f[1] * 4 + l.p[2]) * 0.06);
+  });
+  burstGlow.position.copy(uniforms.uLobePos.value[0]).multiplyScalar(0.6);
+}
 
 // ---- voice: Ultron talks with the device's built-in voice for now ----
-let speaking = false, talkLevel = 0, talkTarget = 0, wordKick = 0;
+let speaking = false, talkLevel = 0, talkTarget = 0;
 function pickVoice() {
   const vs = speechSynthesis.getVoices();
   return vs.find(v => /en-GB/i.test(v.lang) && /male|ryan|george|daniel|thomas|arthur/i.test(v.name))
@@ -464,7 +490,7 @@ function say(text) {
   const v = pickVoice(); if (v) u.voice = v;
   u.rate = 0.98; u.pitch = 0.85;
   u.onstart = () => { speaking = true; setState("Speaking"); };
-  u.onboundary = () => { wordKick = 1; };
+  u.onboundary = () => { wordPulse(); };
   u.onend = () => { speaking = false; setState("Listening"); };
   u.onerror = (e) => { speaking = false; setState("Listening"); if (e.error !== "interrupted" && e.error !== "canceled") fakeTalk(text); };
   speechSynthesis.speak(u);
@@ -474,8 +500,8 @@ function say(text) {
 function fakeTalk(text) {
   speaking = true; setState("Speaking");
   const ms = Math.max(1500, text.split(/\s+/).length * 330);
-  const iv = setInterval(() => { wordKick = 1; }, 330);
-  setTimeout(() => { clearInterval(iv); speaking = false; setState("Listening"); }, ms);
+  let alive = true; const beat = () => { if (!alive) return; wordPulse(); setTimeout(beat, rnd(140, 480)); }; beat();
+  setTimeout(() => { alive = false; speaking = false; setState("Listening"); }, ms);
 }
 function setState(s) { const el = $("core-state"); if (el) el.textContent = s; }
 
@@ -498,8 +524,7 @@ function wireInteraction() {
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
     drag.vy = dx * 0.006; drag.vx = dy * 0.006;
   });
-  el.addEventListener("pointerup", () => { drag.on = false; if (drag.moved < 6) ripple = 0; });
-  el.addEventListener("pointerleave", () => { uniforms.uPointerOn.value = 0; });
+  el.addEventListener("pointerup", () => { drag.on = false; if (drag.moved < 6) { ripple = 0; wordPulse(); } });
   $("talk").addEventListener("click", () => say($("say").value.trim() || greeting() + ". All systems are online. This is how I look when I'm talking to you."));
   $("say-form").addEventListener("submit", (e) => { e.preventDefault(); $("talk").click(); });
   document.querySelectorAll("[data-pal]").forEach(b => b.addEventListener("click", () => setPalette(b.dataset.pal)));
@@ -524,22 +549,18 @@ function layoutBurst() {
 }
 
 function burstFrame(now, dt) {
-  // voice envelope: syllable-rate flutter plus a kick on every word
-  wordKick = Math.max(0, wordKick - dt * 3.2);
-  talkTarget = speaking ? 0.3 + 0.12 * Math.sin(now * 3.2) + wordKick * 0.25 : 0;
-  talkLevel += (talkTarget - talkLevel) * (speaking ? 0.06 : 0.025);
-  ripple += dt;
-  uniforms.uTime.value = now; uniforms.uAmp.value = talkLevel; uniforms.uRipple.value = ripple;
+  talkTarget = speaking ? 0.35 : 0;
+  talkLevel += (talkTarget - talkLevel) * Math.min(1, dt * 1.5);
+  stir(now, speaking);
+  updateLobes(now, dt);
+  uniforms.uTime.value = now; uniforms.uAmp.value = talkLevel;
 
   if (!drag.on) { drag.vx *= 0.95; drag.vy *= 0.95; }
-  burst.rotation.y += drag.vy + dt * 0.02; burst.rotation.x += drag.vx + Math.sin(now * 0.1) * dt * 0.01;
-  const breathe = 1 + Math.sin(now * 0.4) * 0.025 + talkLevel * 0.14;
-  burst.scale.setScalar(breathe);
-  burstGlow.scale.setScalar(0.9 + talkLevel * 1.0 + Math.sin(now * 1.3) * 0.2 + (ripple < 0.6 ? (0.6 - ripple) * 3 : 0));
-  bloom.strength = (innerWidth < 600 ? 0.35 : 0.5) + talkLevel * 0.5; bloom.threshold = 0.6;
-
-  const lvl = $("lvl"); if (lvl) lvl.textContent = (talkLevel * 100).toFixed(1).padStart(4, "0");
-  const ringEl = $("hud-ring"); if (ringEl) ringEl.style.setProperty("--talk", talkLevel.toFixed(3));
+  burst.rotation.y += drag.vy + dt * 0.015; burst.rotation.x += drag.vx + Math.sin(now * 0.07) * dt * 0.01;
+  const heart = lobes[0].amp;
+  burstGlow.scale.setScalar(0.6 + heart * 1.0 + Math.sin(now * 0.5) * 0.08 + (ripple < 0.8 ? (0.8 - ripple) * 1.5 : 0));
+  bloom.strength = (innerWidth < 600 ? 0.35 : 0.5) + talkLevel * 0.4; bloom.threshold = 0.6;
+  ripple += dt;
   composer.render();
 }
 
