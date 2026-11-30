@@ -197,7 +197,10 @@ class Ultron:
     def brief_data(self, today: date | None = None) -> dict:
         """Everything the startup brief needs. Each part fails on its own."""
         today = today or self.now().date()
-        data: dict[str, Any] = {"date": f"{today:%A, %B} {today.day}", "city": self.settings.city, "errors": []}
+        hour = self.now().hour
+        part = "morning" if 4 <= hour < 12 else "afternoon" if hour < 17 else "evening"
+        data: dict[str, Any] = {"date": f"{today:%A, %B} {today.day}", "greeting": f"Good {part}",
+                                "city": self.settings.city, "errors": []}
 
         def attempt(key: str, fn: Callable[[], Any]) -> None:
             try:
@@ -224,7 +227,7 @@ class Ultron:
 
 def format_brief_plain(data: dict) -> str:
     """A no-AI fallback brief, used when the Claude API isn't set up yet."""
-    lines = [f"Good morning, Kyler. It's {data['date']}."]
+    lines = [f"{data.get('greeting', 'Good morning')}, Kyler. It's {data['date']}."]
     if data.get("weather"):
         w = data["weather"][0]
         lines.append(f"In {data['city']}: {w['temperature']}°{w['unit']}, {w['summary'].lower()}.")
