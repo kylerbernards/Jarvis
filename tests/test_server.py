@@ -112,3 +112,23 @@ def test_oauth_connector_flow():
                                            "refresh_token": tok.json()["refresh_token"]}).status_code == 200
         forged = access[:-2] + ("AA" if not access.endswith("AA") else "BB")
         assert c.post("/mcp", json=init, headers={**headers, "Authorization": f"Bearer {forged}"}).status_code == 401
+
+
+def test_hud_page_and_panels():
+    settings = Settings(token=TOKEN)
+    hourly = [{"time": "2026-11-30T15:00:00-08:00", "temperature": 46, "unit": "F", "summary": "Light Rain", "rain_chance": 80, "wind": "8 mph"}]
+    svc = Ultron(settings, Store(), mail=FakeMail(), calendar=FakeCalendar(), weather_fn=lambda: [],
+                 news_fn=lambda: [], hourly_fn=lambda: hourly, week_weather_fn=lambda: [])
+    app = create_app(settings, svc, Brain(svc))
+    auth = {"Authorization": f"Bearer {TOKEN}"}
+    with TestClient(app) as c:
+        page = c.get("/hud")
+        assert page.status_code == 200 and "<title>Ultron</title>" in page.text
+        assert c.get("/hud/api/panels").status_code == 401
+        p = c.get("/hud/api/panels", headers=auth).json()
+        assert p["mail"][0]["from"] == "Sam" and p["hourly"] == hourly
+        assert p["today"] is not None and p["reminders"][0]["title"] == "Pay rent"
+        assert c.get("/hud/api/week", headers=auth).json()["events"] is not None
+        m = c.get(f"/hud/api/mail/{p['mail'][0]['uid']}", headers=auth).json()
+        assert m["from"] == "Sam" and "body" in m
+        assert c.get("/hud/api/mail/nope", headers=auth).status_code == 404

@@ -47,6 +47,8 @@ class Ultron:
         calendar: ICloudCalendar | None = None,
         weather_fn: Callable[[], list[dict]] | None = None,
         news_fn: Callable[[], list[dict]] | None = None,
+        hourly_fn: Callable[[], list[dict]] | None = None,
+        week_weather_fn: Callable[[], list[dict]] | None = None,
     ):
         self.settings = settings
         self.store = store
@@ -59,6 +61,8 @@ class Ultron:
         self._calendar = calendar
         self._weather_fn = weather_fn or (lambda: info.weather(settings.lat, settings.lon, periods=4))
         self._news_fn = news_fn or (lambda: info.headlines(5))
+        self._hourly_fn = hourly_fn or (lambda: info.weather_hourly(settings.lat, settings.lon, 8))
+        self._week_weather_fn = week_weather_fn or (lambda: info.weather(settings.lat, settings.lon, periods=14))
 
     @property
     def mail(self) -> ICloudMail:

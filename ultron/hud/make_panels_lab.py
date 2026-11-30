@@ -148,6 +148,7 @@ const ICON = {
   rain: '<svg viewBox="0 0 48 48"><path d="M14 30h20a8 8 0 0 0 0-16 11 11 0 0 0-21 3 7 7 0 0 0 1 13z"/><path d="M17 35l-2 5M25 35l-2 5M33 35l-2 5"/></svg>',
 };
 
+/*TOPICS*/
 // Each topic: which side, how to draw it, and what Ultron says. cues = words in the answer that light up a row.
 const TOPICS = {
   mail: {
@@ -207,6 +208,9 @@ const TOPICS = {
     cues: ["power", "dry", "Grandpa"],
   },
 };
+const BRIEF_KEYS = ["mail", "calls", "weather", "calendar"];
+const FALLBACK = async () => "Once my full brain is switched on I'll be able to help with that. For now, try asking me about your email, calls, the weather, your calendar or reminders.";
+/*END TOPICS*/
 const ORDER = ["mail", "calls", "weather", "calendar", "reminders"];
 const BRIEF = /\b(catch me up|brief(ing)?|what did i miss|what'?s (going on|new|up)|my day|update me|rundown)\b/i;
 
@@ -224,10 +228,10 @@ function clearPanels() {
   shown.forEach(w => { w.classList.add("out"); setTimeout(() => w.remove(), 400); }); shown = [];
   document.querySelector(".ui").classList.remove("haspanel");
 }
-function popPanel(key) {
+function popPanel(key, html) {
   const T = TOPICS[key];
   shown.forEach(w => w.classList.add("past")); document.querySelector(".ui").classList.add("haspanel");
-  const w = document.createElement("div"); w.className = "pw"; w.dataset.topic = key; w.innerHTML = T.build();
+  const w = document.createElement("div"); w.className = "pw"; w.dataset.topic = key; w.innerHTML = html;
   $("pcol-" + T.side).appendChild(w); shown.push(w); return w;
 }
 
@@ -270,8 +274,12 @@ async function answer(question) {
   const myRun = ++runId; try { speechSynthesis.cancel(); } catch {}
   const bigKind = Object.keys(BIG).find(k => BIG[k].test.test(question));
   if (bigKind) {
-    clearPanels(); const b = openBig(bigKind); await wait(500);
-    const text = BIG[bigKind].say(), cuePos = BIG[bigKind].cues.map(c => text.toLowerCase().indexOf(c.toLowerCase())); let fired = -1;
+    const B = BIG[bigKind];
+    let ctx = null; if (B.prep) { setState("Thinking"); try { ctx = await B.prep(question); } catch { ctx = { only: "Sorry, I couldn't reach that right now." }; } }
+    if (myRun !== runId) return;
+    if (ctx && ctx.only) { closeBig(); await speakPiece(ctx.only, (i) => caption(ctx.only, i, question), myRun); if (myRun === runId) { speaking = false; setState("Listening"); } return; }
+    clearPanels(); const b = openBig(bigKind, ctx); await wait(500);
+    const text = B.say(ctx, question), cuePos = cuePositions(text, typeof B.cues === "function" ? B.cues(ctx) : B.cues); let fired = -1;
     await speakPiece(text, (i) => { if (myRun !== runId) return; caption(text, i, question);
       cuePos.forEach((pos, ci) => { if (ci <= fired || pos < 0 || i < pos) return; fired = ci;
         b.querySelectorAll(".hot").forEach(r => r.classList.remove("hot")); const el = b.querySelector(`[data-cue="${ci}"]`); if (el) { el.classList.add("hot"); el.scrollIntoView({ block: "nearest", behavior: "smooth" }); } }); }, myRun);
@@ -279,17 +287,20 @@ async function answer(question) {
     return;
   }
   closeBig();
-  let keys = BRIEF.test(question) ? ["mail", "calls", "weather", "calendar"] : ORDER.filter(k => TOPICS[k].test.test(question));
+  let keys = BRIEF.test(question) ? BRIEF_KEYS : ORDER.filter(k => TOPICS[k].test.test(question));
   clearPanels(); await wait(shown.length ? 0 : 150);
-  const pieces = keys.length ? keys.map(k => ({ key: k, text: TOPICS[k].say() }))
-    : [{ key: null, text: "Once my full brain is switched on I'll be able to help with that. For now, try asking me about your email, calls, the weather, your calendar or reminders." }];
+  const pieces = keys.map(k => ({ key: k }));
+  if (!pieces.length) { setState("Thinking"); let text; try { text = await FALLBACK(question); } catch { text = "Sorry, I couldn't reach my brain just now. Try again in a moment."; } if (myRun !== runId) return; pieces.push({ key: null, text }); }
   for (let p = 0; p < pieces.length; p++) {
     if (myRun !== runId) return;
-    const { key, text } = pieces[p];
-    const el = key ? popPanel(key) : null;
+    const { key } = pieces[p], T = key && TOPICS[key];
+    let ctx = null; if (T && T.prep) { try { ctx = await T.prep(question); } catch { ctx = { error: true }; } }
+    if (myRun !== runId) return;
+    const text = T ? T.say(ctx, question) : pieces[p].text;
+    const html = T ? T.build(ctx, question) : null;
+    const el = html ? popPanel(key, html) : null;
     if (el) await wait(420);
-    const T = key && TOPICS[key];
-    const cuePos = T ? T.cues.map(c => text.toLowerCase().indexOf(c.toLowerCase())) : [];
+    const cuePos = T ? cuePositions(text, typeof T.cues === "function" ? T.cues(ctx) : T.cues) : [];
     let fired = -1;
     await speakPiece(text, (i) => {
       if (myRun !== runId) return;
@@ -308,9 +319,15 @@ async function answer(question) {
   }
   if (myRun === runId) { speaking = false; setState("Listening"); }
 }
+// where each cue word first appears, in order (so a name said twice lights the right row)
+function cuePositions(text, cues) {
+  const low = text.toLowerCase(); let from = 0;
+  return (cues || []).map(c => { if (!c) return -1; const i = low.indexOf(String(c).toLowerCase(), from); if (i >= 0) from = i + 1; return i; });
+}
 
 // ---- big views: open in the middle; side panels shrink and the core moves to the corner ----
 const BIG = {
+/*BIG*/
   email: {
     test: /\b(read|open|show)\b.*\b(e-?mail|mail|message)\b|\bava'?s (e-?mail|message)\b/i,
     build: () => panel("01", "Message", "From inbox", `
@@ -336,10 +353,11 @@ const BIG = {
     say: () => "Here's your week. Today's clear. Tomorrow's the busy one: work, the dentist, and dinner with Ava. Then work again, your cleaning with Doctor Patel, and the gym. Work the day after, the Saturday Market maybe on Saturday, and a reminder to call Grandpa on Sunday.",
     cues: ["Today", "Tomorrow", "Then work", "cleaning", "day after", "Saturday", "Grandpa"],
   },
+/*END BIG*/
 };
 let bigOpen = false;
-function openBig(kind) {
-  const b = $("big"); b.innerHTML = `<div class="pw" style="--dx:0px"><button class="x" type="button" aria-label="Close">&times;</button>${BIG[kind].build()}</div>`;
+function openBig(kind, ctx) {
+  const b = $("big"); b.innerHTML = `<div class="pw" style="--dx:0px"><button class="x" type="button" aria-label="Close">&times;</button>${BIG[kind].build(ctx)}</div>`;
   b.hidden = false; bigOpen = true; document.querySelector(".ui").classList.add("bigmode");
   b.querySelector(".x").addEventListener("click", closeBig);
   return b;
@@ -544,8 +562,9 @@ window.__vid = { startEar, printNow: (ms) => printOf(frames.filter(f => f.t >= p
 
 window.__ask = answer;   // used by tests
 setPalette("nova");
-setTimeout(() => { const t = greeting() + ". All systems are online. What can I help you with, sir?"; speakPiece(t, (i) => caption(t, i), runId).then(async () => { speaking = false; setState("Listening");
-  if (!vp && !new URLSearchParams(location.search).has("novid")) await enroll(); else startEar(); listen(); }); }, 600);
+function online() { const t = greeting() + ". All systems are online. What can I help you with, sir?"; speakPiece(t, (i) => caption(t, i), runId).then(async () => { speaking = false; setState("Listening");
+  if (!vp && !new URLSearchParams(location.search).has("novid")) await enroll(); else startEar(); listen(); }); }
+/*ONLINE*/setTimeout(online, 600);/*END ONLINE*/
 // browsers only allow the mic / voice after a first touch: any tap also starts listening
 addEventListener("pointerdown", () => { if (actx && actx.state === "suspended") actx.resume(); if (micBlocked) { micBlocked = false; hint(""); } listen(); }, { once: false, passive: true });
 }
@@ -572,3 +591,225 @@ head, tail = out.rsplit("</script>", 1)
 out = head + JS + "</script>" + tail
 (HERE / "panels-lab.html").write_text(out)
 print("wrote panels-lab.html")
+
+
+# =====================================================================================
+# The real interface (app.html, served at /hud): same look and behaviour as the lab, but
+# with the full start-up, and every panel filled from Ultron's server with Kyler's real data.
+# =====================================================================================
+LIVE_TOPICS = r"""
+// ---- live data from Ultron's server (needs the access key once per device) ----
+const KEY_NAME = "ultron.key";
+const getKey = () => { try { return localStorage.getItem(KEY_NAME) || ""; } catch { return ""; } };
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { Authorization: "Bearer " + getKey(), "Content-Type": "application/json", ...(opts.headers || {}) } });
+  if (r.status === 401) { showLock(); throw new Error("key"); }
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+let D = null, Dat = 0;
+async function data(fresh) { if (fresh || !D || Date.now() - Dat > 30000) { D = await api("/hud/api/panels"); Dat = Date.now(); } return D; }
+const tFmt = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: PT });
+const wdFmt = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: PT });
+const ymd = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: PT });
+const clock = (iso) => { if (!iso) return ""; const d = new Date(iso); return isNaN(d) ? "" : tFmt.format(d).replace(":00", ""); };
+const spokenClock = (iso) => clock(iso).replace(/\s?(AM|PM)$/, (m, ap) => " " + ap);
+const mailWhen = (iso) => { const d = new Date(iso); if (isNaN(d)) return ""; return ymd.format(d) === ymd.format(new Date()) ? clock(iso) : wdFmt.format(d); };
+const andList = (a) => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + (a.length > 2 ? "," : "") + " and " + a[a.length - 1];
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const clean = (t) => String(t || "").replace(/[​-‍﻿]/g, "").replace(/\s+/g, " ").trim();
+const cityShort = () => ((D && D.city) || "Eugene, OR").split(",")[0];
+Object.assign(ICON, {
+  rain: '<svg viewBox="0 0 48 48"><path d="M14 30h20a8 8 0 0 0 0-16 11 11 0 0 0-21 3 7 7 0 0 0 1 13z"/><path d="M17 35l-2 5M25 35l-2 5M33 35l-2 5"/></svg>',
+  cloud: '<svg viewBox="0 0 48 48"><path d="M14 34h20a8 8 0 0 0 0-16 11 11 0 0 0-21 3 7 7 0 0 0 1 13z"/></svg>',
+  sun: '<svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="8"/><path d="M24 6v6M24 36v6M6 24h6M36 24h6M11 11l4 4M33 33l4 4M11 37l4-4M33 15l4-4"/></svg>',
+  snow: '<svg viewBox="0 0 48 48"><path d="M14 28h20a8 8 0 0 0 0-16 11 11 0 0 0-21 3 7 7 0 0 0 1 13z"/><path d="M17 35h4M19 33v4M27 37h4M29 35v4"/></svg>',
+});
+const iconFor = (s) => /snow|sleet|ice/i.test(s) ? ICON.snow : /rain|shower|drizzle|storm/i.test(s) ? ICON.rain : /cloud|overcast|fog|haze/i.test(s) ? ICON.cloud : ICON.sun;
+const unavailable = (what) => `I can't reach your ${what} right now.`;
+const upcoming = (evs) => { const now = Date.now(); return (evs || []).filter(e => e.all_day || !e.end || new Date(e.end).getTime() > now); };
+const evWhen = (e) => e.all_day ? "All day" : clock(e.start);
+const evSay = (e) => e.all_day ? `${clean(e.title)}, all day` : `${clean(e.title)} at ${spokenClock(e.start)}`;
+
+const TOPICS = {
+  mail: {
+    side: "left",
+    test: /\b(e-?mails?|mail|inbox|unread|messages?|anyone (write|wrote|email)|letters?)\b/i,
+    prep: () => data(),
+    build: (d) => { if (!d || d.mail == null) return null; const m = d.mail;
+      return panel("01", "Inbox", `${m.length} unread`, m.length ? rows(m.slice(0, 5).map(x => [x.from, clean(x.subject), mailWhen(x.date), clean(x.snippet).slice(0, 90)]))
+        : `<div class="rows"><div class="rw in"><span class="k">Inbox</span><span class="t">All caught up</span><span class="r"></span></div></div>`); },
+    say: (d) => { if (!d || d.mail == null) return unavailable("email"); const m = d.mail; if (!m.length) return "You don't have any unread email.";
+      const parts = m.slice(0, 4).map((x, i) => `${i ? "" : "The newest is from "}${x.from}: ${clean(x.subject)}.`);
+      return `You have ${plural(m.length, "unread email")}. ${parts.join(" ")}${m.length > 4 ? ` And ${m.length - 4} more.` : ""}`; },
+    cues: (d) => (d && d.mail || []).slice(0, 4).map(x => x.from),
+  },
+  calls: {
+    side: "left",
+    test: /\b(calls?|called|voicemails?|phone|rang|ring|missed)\b/i,
+    build: () => null,
+    say: () => "I can't see your calls or voicemail yet. Your iPhone doesn't share them with me.",
+    cues: [],
+  },
+  weather: {
+    side: "right",
+    test: /\b(weather|rain(ing)?|temp(erature)?|forecast|cold|hot|warm|outside|umbrella|jacket|coat|sunny|snow(ing)?|wind(y)?)\b/i,
+    prep: () => data(),
+    build: (d) => { const H = d && d.hourly; if (!H || !H.length) return null;
+      const now = H[0], next = H.slice(1, 7), temps = next.map(h => h.temperature), lo = Math.min(...temps, now.temperature) - 2, hi = Math.max(...temps, now.temperature) + 2;
+      const pts = temps.map((t, i) => `${(i + 0.5) / next.length * 100},${30 - (t - lo) / (hi - lo || 1) * 26}`).join(" L");
+      const today = d.forecast && d.forecast[0];
+      return panel("03", "Atmosphere", d.city || "", `
+        <div class="wx-now rw in" style="border:0;background:none;padding:0">${iconFor(now.summary)}<div class="deg">${now.temperature}&deg;</div><div class="d">${esc(now.summary)}<br>${now.rain_chance != null ? `Rain ${now.rain_chance}%` : ""}${now.wind ? ` &middot; Wind ${esc(now.wind)}` : ""}</div></div>
+        <div class="sub" data-cue="0">Next few hours</div>
+        <div class="hours" style="grid-template-columns:repeat(${next.length},1fr)"><svg class="spark" viewBox="0 0 100 34" preserveAspectRatio="none"><path d="M${pts}" vector-effect="non-scaling-stroke"/></svg>
+        ${next.map(h => `<div class="hr"><div class="h">${esc(clock(h.time))}</div><div class="v">${h.temperature}&deg;</div><div class="p"><i style="width:${h.rain_chance || 0}%"></i></div><div class="pc">${h.rain_chance || 0}%</div></div>`).join("")}</div>
+        ${today ? `<div class="sub in" style="margin-top:10px">${esc(today.name)}</div><div class="rw in" style="grid-template-columns:1fr"><span class="s" style="grid-column:1">${esc(today.detail || today.summary)}</span></div>` : ""}`); },
+    say: (d, q) => { const H = d && d.hourly; if (!H || !H.length) return unavailable("weather");
+      const now = H[0], next = H.slice(1, 7), last = next[next.length - 1] || now, wet = next.filter(h => (h.rain_chance || 0) >= 50);
+      let t = `Right now in ${cityShort()} it's ${now.temperature} degrees and ${clean(now.summary).toLowerCase()}. `;
+      t += wet.length ? `Over the next few hours, rain is likely around ${spokenClock(wet[0].time)}. ` : `The next few hours look dry. `;
+      t += `By ${spokenClock(last.time)} it'll be about ${last.temperature}.`;
+      if (/jacket|coat|umbrella/i.test(q || "")) t += wet.length || now.temperature < 55 ? " I'd bring a jacket." : " You should be fine without one.";
+      return t; },
+    cues: ["next few hours"],
+    onCue: (el, i) => { if (i === 0) { const s = el.querySelector(".sub"); if (s) s.classList.add("in"); const sp = el.querySelector(".spark"); if (sp) sp.classList.add("in"); el.querySelectorAll(".hr").forEach((h, k) => setTimeout(() => h.classList.add("in"), k * 160)); } },
+  },
+  calendar: {
+    side: "right",
+    test: /\b(calendar|schedule|events?|meetings?|appointments?|plans|agenda|busy|free|today|tomorrow|my day)\b/i,
+    prep: () => data(),
+    build: (d) => { if (!d || d.today == null) return null;
+      const a = upcoming(d.today).slice(0, 5), b = (d.tomorrow || []).slice(0, 5);
+      const tmr = dayFmt.format(new Date(Date.now() + 864e5));
+      const todayRows = a.length ? rows(a.map(e => [evWhen(e), clean(e.title), "", clean(e.location)])) : `<div class="rows"><div class="rw in"><span class="k">Today</span><span class="t">Nothing else scheduled</span><span class="r"></span></div></div>`;
+      const tmrRows = b.length ? rows(b.map(e => [evWhen(e), clean(e.title), "", clean(e.location)]), a.length + 1) : `<div class="rows"><div class="rw" data-cue="${a.length}"><span class="k">Tomorrow</span><span class="t">Nothing scheduled</span><span class="r"></span></div></div>`;
+      return panel("04", "Schedule", a.length ? `${a.length} today` : "Today clear", `${todayRows}<div class="sub" data-cue="${a.length}">Tomorrow &middot; ${esc(tmr)}</div>${tmrRows}`); },
+    say: (d) => { if (!d || d.today == null) return unavailable("calendar");
+      const a = upcoming(d.today).slice(0, 5), b = (d.tomorrow || []).slice(0, 5);
+      let t = a.length ? `Today you've got ${andList(a.map(evSay))}. ` : "Nothing else is on your calendar today. ";
+      t += b.length ? `Tomorrow, ${andList(b.map(evSay))}.` : "Tomorrow's clear too.";
+      return t; },
+    cues: (d) => { if (!d || d.today == null) return []; const a = upcoming(d.today).slice(0, 5), b = (d.tomorrow || []).slice(0, 5);
+      return [...a.map(e => clean(e.title)), "Tomorrow", ...b.map(e => clean(e.title))]; },
+  },
+  reminders: {
+    side: "right",
+    test: /\b(remind(er|ers)?|to-?dos?|tasks?|list|need to do)\b/i,
+    prep: () => data(),
+    build: (d) => { if (!d || d.reminders == null) return null; const r = d.reminders;
+      const due = (x) => !x.due ? "" : ymd.format(new Date(x.due)) <= ymd.format(new Date()) ? "Today" : wdFmt.format(new Date(x.due));
+      return panel("05", "Reminders", `${r.length} open`, r.length ? rows(r.slice(0, 6).map(x => [due(x) || "Open", clean(x.title), "", ""]))
+        : `<div class="rows"><div class="rw in"><span class="k">Clear</span><span class="t">No open reminders</span><span class="r"></span></div></div>`); },
+    say: (d) => { if (!d || d.reminders == null) return unavailable("reminders"); const r = d.reminders;
+      if (!r.length) return "You don't have any open reminders.";
+      return `You've got ${plural(r.length, "reminder")}. ${andList(r.slice(0, 4).map(x => clean(x.title)))}${r.length > 4 ? `, and ${r.length - 4} more` : ""}.`; },
+    cues: (d) => (d && d.reminders || []).slice(0, 4).map(x => clean(x.title)),
+  },
+};
+const BRIEF_KEYS = ["mail", "weather", "calendar"];
+const FALLBACK = async (q) => { const r = await api("/chat", { method: "POST", body: JSON.stringify({ text: q, channel: "hud" }) });
+  return clean(String(r.text || "").replace(/[*#_`>]/g, "").replace(/\n+/g, " ")); };
+"""
+
+LIVE_BIG = r"""
+  email: {
+    test: /\b(read|open|show)\b.*\b(e-?mails?|mail|messages?)\b|\b\w+'?s (e-?mail|message)\b/i,
+    prep: async (q) => {
+      const d = await data(true); if (!d.mail) return { only: unavailable("email") }; if (!d.mail.length) return { only: "You don't have any unread email to read." };
+      const STOP = /^(read|me|my|the|an?|email|e-mail|mail|message|messages|from|open|show|latest|last|newest|new|please|ultron|can|you|what|does|say|says|it)$/i;
+      const words = q.toLowerCase().replace(/'s\b/g, "").split(/[^a-z0-9]+/).filter(w => w.length > 2 && !STOP.test(w));
+      const pick = d.mail.find(m => words.some(w => m.from.toLowerCase().includes(w))) || d.mail.find(m => words.some(w => m.subject.toLowerCase().includes(w))) || d.mail[0];
+      const full = await api("/hud/api/mail/" + encodeURIComponent(pick.uid));
+      const paras = String(full.body || "").replace(/\r/g, "").split(/\n\s*\n/).map(clean).filter(p => p && !/^(>|on .+ wrote:)/i.test(p)).slice(0, 8);
+      return { m: full, paras: paras.length ? paras : [clean(pick.snippet)] };
+    },
+    build: (c) => panel("01", "Message", "From inbox", `
+      <div class="mail-h"><span class="from">${esc(c.m.from)}</span><span class="addr">${esc((c.m.address.match(/<([^>]+)>/) || [, c.m.address])[1])}</span><span class="addr">${esc(mailWhen(c.m.date))}</span><span class="subj">${esc(clean(c.m.subject))}</span></div>
+      <div class="mail-b">${c.paras.map((p, i) => `<p data-cue="${i}">${esc(p)}</p>`).join("")}</div>`),
+    say: (c) => { let t = `Here's ${c.m.from}'s email, ${clean(c.m.subject)}. `, n = 0;
+      for (const p of c.paras) { if (t.length + p.length > 900) { t += " There's more on the screen."; break; } t += p + " "; n++; } c.said = n; return t.trim(); },
+    cues: (c) => c.paras.map(p => p.split(" ").slice(0, 4).join(" ")),
+  },
+  week: {
+    test: /\b(this|the|my|next) week\b|\bweek ahead\b|\bnext few days\b|\bweekend\b/i,
+    prep: async () => { const w = await api("/hud/api/week"); if (w.events == null) return { only: unavailable("calendar") }; return w; },
+    build: (w) => {
+      const f = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: PT }), g = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: PT }), long = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: PT });
+      return panel("04", "The week", "7 days", `<div class="week">${weekDays(w).map((day, i) => {
+        const fc = (w.forecast || []).find(p => i === 0 ? true : p.name === long.format(day.date));
+        return `<div class="day" data-cue="${i}"><div class="dn">${i ? esc(f.format(day.date)) : "Today"}</div><div class="dd">${esc(g.format(day.date))}</div>${day.events.map(e => `<div class="ev">${esc(clean(e.title))}<i>${esc(evWhen(e))}</i></div>`).join("")}${fc ? `<div class="ev wx">${fc.temperature}&deg; ${esc(fc.summary)}</div>` : ""}</div>`; }).join("")}</div>`);
+    },
+    say: (w) => { const long = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: PT }); const days = weekDays(w);
+      const busy = days.map((d, i) => ({ d, i })).filter(x => x.d.events.length);
+      if (!busy.length) return "Here's your week. It's wide open, nothing on the calendar.";
+      return "Here's your week. " + busy.map(({ d, i }) => `${i === 0 ? "Today" : i === 1 ? "Tomorrow" : long.format(d.date)}: ${andList(d.events.slice(0, 3).map(e => clean(e.title)))}${d.events.length > 3 ? `, plus ${d.events.length - 3} more` : ""}.`).join(" "); },
+    cues: (w) => { const long = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: PT }); return weekDays(w).map((d, i) => d.events.length ? (i === 0 ? "Today" : i === 1 ? "Tomorrow" : long.format(d.date)) : null); },
+  },
+"""
+
+LIVE_EXTRA = r"""
+function weekDays(w) {
+  const out = []; for (let i = 0; i < 7; i++) { const date = new Date(Date.now() + i * 864e5); out.push({ date, key: ymd.format(date), events: [] }); }
+  (w.events || []).forEach(e => { const k = e.all_day ? String(e.start).slice(0, 10) : ymd.format(new Date(e.start)); const day = out.find(x => x.key === k); if (day) day.events.push(e); });
+  return out;
+}
+// ---- access key: asked once per device (or passed once as #key=... in the link) ----
+function showLock() { const l = $("lock"); if (l) { l.hidden = false; setTimeout(() => $("lock-key").focus(), 50); } }
+{ const m = location.hash.match(/key=([^&]+)/); if (m) { try { localStorage.setItem(KEY_NAME, decodeURIComponent(m[1])); } catch {} history.replaceState(null, "", location.pathname + location.search); } }
+$("lock-form").addEventListener("submit", async (e) => { e.preventDefault(); const k = $("lock-key").value.trim(); if (!k) return;
+  try { localStorage.setItem(KEY_NAME, k); } catch {}
+  try { await data(true); $("lock").hidden = true; $("lock-error").hidden = true; $("lock-key").value = ""; restart(); }
+  catch { $("lock-error").hidden = false; } });
+["lock"].forEach(id => { $(id).addEventListener("pointerdown", (e) => e.stopPropagation()); $(id).addEventListener("pointerup", (e) => e.stopPropagation()); });
+if (!getKey()) showLock(); else data().catch(() => {});
+"""
+
+LOCK_HTML = """<div class="lock" id="lock" hidden><form class="pn lock-card" id="lock-form">
+  <div class="ph"><span>00</span><b>Access</b></div>
+  <p>Paste your Ultron key. It's the <b>ULTRON_TOKEN</b> value in Railway. You only do this once on each device.</p>
+  <input id="lock-key" type="password" autocomplete="current-password" placeholder="Ultron key" aria-label="Ultron key">
+  <button type="submit">Unlock</button>
+  <p class="err" id="lock-error" hidden>That key didn't work. Check it and try again.</p>
+</form></div>
+"""
+APP_CSS = r"""
+  /* real interface: the start-up runs in full; a dark backdrop unless a see-through window (?overlay) is used */
+  #panels-flag ~ .controls, .desk { display: none !important; }
+  body:not(.overlay) { background: var(--void); }
+  .lock { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: rgba(3, 3, 5, .82); padding: 16px; }
+  .lock-card { width: min(420px, 100%); display: grid; gap: 12px; }
+  .lock-card p { margin: 0; font: 400 13px/1.6 var(--mono); color: #b9cbd8; } .lock-card p b { color: #eaf6ff; }
+  .lock-card input { background: rgba(0,0,0,.5); border: 1px solid rgba(127,214,255,.3); color: #eaf6ff; font: 400 14px var(--mono); padding: 11px 12px; min-width: 0; }
+  .lock-card button { font: 500 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: #eaf6ff; background: rgba(127,214,255,.12); border: 1px solid rgba(127,214,255,.45); padding: 11px; cursor: pointer; }
+  .lock-card .err { color: var(--hot); }
+"""
+
+def region(text, a, b, new):
+    i, j = text.index(a), text.index(b) + len(b)
+    return text[:i] + new + text[j:]
+
+app_js = region(JS, "/*TOPICS*/", "/*END TOPICS*/", LIVE_TOPICS)
+app_js = region(app_js, "/*BIG*/", "/*END BIG*/", LIVE_BIG)
+app_js = region(app_js, "/*ONLINE*/", "/*END ONLINE*/", "window.__online = () => { if (!getKey() || !$(\"lock\").hidden) return; online(); };\n" + LIVE_EXTRA)
+app_css = CSS.replace("#panels-flag ~ .caption, #panels-flag ~ .controls, #panels-flag ~ .corner", "#panels-flag ~ .controls")
+
+app = src.replace("<title>Ultron Start-up</title>", "<title>Ultron</title>")
+app = app.replace('<div class="desk"', '<div id="panels-flag" hidden></div>\n' + LOCK_HTML + '<div class="desk"', 1)
+app = app.replace(old, "const o = window.__coreRect && window.__coreRect(); const cx = o ? o.cx : r.left + r.width / 2, cy = o ? o.cy : r.top + r.height / 2, m = o ? o.m : Math.min(r.width, r.height);")
+for a, b in [
+    ("if (mode === \"interface\") { burstFrame(now, dt); requestAnimationFrame(frame); return; }",
+     "if (mode === \"interface\") { if (!window.__frozen) burstFrame(now, dt); else composer.render(); requestAnimationFrame(frame); return; }"),
+    ("if (drag.moved < 6) wordPulse(0.8);", "if (drag.moved < 6) (window.__tap ? window.__tap() : wordPulse(0.8));"),
+    ('setTimeout(() => say(greeting() + ". All systems are online. What can I help you with, sir?"), 700);',
+     'setTimeout(() => window.__online && window.__online(), 700);'),
+]:
+    assert a in app, a
+    app = app.replace(a, b)
+app = app.replace("</style>", app_css + APP_CSS + "</style>", 1)
+app = app.replace(STACK, LEFT, 1).replace(STACK, RIGHT, 1)
+app = app.replace('<form class="stage-foot" id="say-form">', STAGE_EXTRA + '<form class="stage-foot" id="say-form">', 1)
+head, tail = app.rsplit("</script>", 1)
+app = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<meta name=\"theme-color\" content=\"#030305\">\n<meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n<meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black-translucent\">\n</head>\n<body>\n" + head + app_js + "</script>" + tail + "\n</body>\n</html>\n"
+(HERE / "app.html").write_text(app)
+print("wrote app.html")

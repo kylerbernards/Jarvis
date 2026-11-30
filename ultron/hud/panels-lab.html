@@ -925,6 +925,7 @@ const ICON = {
   rain: '<svg viewBox="0 0 48 48"><path d="M14 30h20a8 8 0 0 0 0-16 11 11 0 0 0-21 3 7 7 0 0 0 1 13z"/><path d="M17 35l-2 5M25 35l-2 5M33 35l-2 5"/></svg>',
 };
 
+/*TOPICS*/
 // Each topic: which side, how to draw it, and what Ultron says. cues = words in the answer that light up a row.
 const TOPICS = {
   mail: {
@@ -984,6 +985,9 @@ const TOPICS = {
     cues: ["power", "dry", "Grandpa"],
   },
 };
+const BRIEF_KEYS = ["mail", "calls", "weather", "calendar"];
+const FALLBACK = async () => "Once my full brain is switched on I'll be able to help with that. For now, try asking me about your email, calls, the weather, your calendar or reminders.";
+/*END TOPICS*/
 const ORDER = ["mail", "calls", "weather", "calendar", "reminders"];
 const BRIEF = /\b(catch me up|brief(ing)?|what did i miss|what'?s (going on|new|up)|my day|update me|rundown)\b/i;
 
@@ -1001,10 +1005,10 @@ function clearPanels() {
   shown.forEach(w => { w.classList.add("out"); setTimeout(() => w.remove(), 400); }); shown = [];
   document.querySelector(".ui").classList.remove("haspanel");
 }
-function popPanel(key) {
+function popPanel(key, html) {
   const T = TOPICS[key];
   shown.forEach(w => w.classList.add("past")); document.querySelector(".ui").classList.add("haspanel");
-  const w = document.createElement("div"); w.className = "pw"; w.dataset.topic = key; w.innerHTML = T.build();
+  const w = document.createElement("div"); w.className = "pw"; w.dataset.topic = key; w.innerHTML = html;
   $("pcol-" + T.side).appendChild(w); shown.push(w); return w;
 }
 
@@ -1047,8 +1051,12 @@ async function answer(question) {
   const myRun = ++runId; try { speechSynthesis.cancel(); } catch {}
   const bigKind = Object.keys(BIG).find(k => BIG[k].test.test(question));
   if (bigKind) {
-    clearPanels(); const b = openBig(bigKind); await wait(500);
-    const text = BIG[bigKind].say(), cuePos = BIG[bigKind].cues.map(c => text.toLowerCase().indexOf(c.toLowerCase())); let fired = -1;
+    const B = BIG[bigKind];
+    let ctx = null; if (B.prep) { setState("Thinking"); try { ctx = await B.prep(question); } catch { ctx = { only: "Sorry, I couldn't reach that right now." }; } }
+    if (myRun !== runId) return;
+    if (ctx && ctx.only) { closeBig(); await speakPiece(ctx.only, (i) => caption(ctx.only, i, question), myRun); if (myRun === runId) { speaking = false; setState("Listening"); } return; }
+    clearPanels(); const b = openBig(bigKind, ctx); await wait(500);
+    const text = B.say(ctx, question), cuePos = cuePositions(text, typeof B.cues === "function" ? B.cues(ctx) : B.cues); let fired = -1;
     await speakPiece(text, (i) => { if (myRun !== runId) return; caption(text, i, question);
       cuePos.forEach((pos, ci) => { if (ci <= fired || pos < 0 || i < pos) return; fired = ci;
         b.querySelectorAll(".hot").forEach(r => r.classList.remove("hot")); const el = b.querySelector(`[data-cue="${ci}"]`); if (el) { el.classList.add("hot"); el.scrollIntoView({ block: "nearest", behavior: "smooth" }); } }); }, myRun);
@@ -1056,17 +1064,20 @@ async function answer(question) {
     return;
   }
   closeBig();
-  let keys = BRIEF.test(question) ? ["mail", "calls", "weather", "calendar"] : ORDER.filter(k => TOPICS[k].test.test(question));
+  let keys = BRIEF.test(question) ? BRIEF_KEYS : ORDER.filter(k => TOPICS[k].test.test(question));
   clearPanels(); await wait(shown.length ? 0 : 150);
-  const pieces = keys.length ? keys.map(k => ({ key: k, text: TOPICS[k].say() }))
-    : [{ key: null, text: "Once my full brain is switched on I'll be able to help with that. For now, try asking me about your email, calls, the weather, your calendar or reminders." }];
+  const pieces = keys.map(k => ({ key: k }));
+  if (!pieces.length) { setState("Thinking"); let text; try { text = await FALLBACK(question); } catch { text = "Sorry, I couldn't reach my brain just now. Try again in a moment."; } if (myRun !== runId) return; pieces.push({ key: null, text }); }
   for (let p = 0; p < pieces.length; p++) {
     if (myRun !== runId) return;
-    const { key, text } = pieces[p];
-    const el = key ? popPanel(key) : null;
+    const { key } = pieces[p], T = key && TOPICS[key];
+    let ctx = null; if (T && T.prep) { try { ctx = await T.prep(question); } catch { ctx = { error: true }; } }
+    if (myRun !== runId) return;
+    const text = T ? T.say(ctx, question) : pieces[p].text;
+    const html = T ? T.build(ctx, question) : null;
+    const el = html ? popPanel(key, html) : null;
     if (el) await wait(420);
-    const T = key && TOPICS[key];
-    const cuePos = T ? T.cues.map(c => text.toLowerCase().indexOf(c.toLowerCase())) : [];
+    const cuePos = T ? cuePositions(text, typeof T.cues === "function" ? T.cues(ctx) : T.cues) : [];
     let fired = -1;
     await speakPiece(text, (i) => {
       if (myRun !== runId) return;
@@ -1085,9 +1096,15 @@ async function answer(question) {
   }
   if (myRun === runId) { speaking = false; setState("Listening"); }
 }
+// where each cue word first appears, in order (so a name said twice lights the right row)
+function cuePositions(text, cues) {
+  const low = text.toLowerCase(); let from = 0;
+  return (cues || []).map(c => { if (!c) return -1; const i = low.indexOf(String(c).toLowerCase(), from); if (i >= 0) from = i + 1; return i; });
+}
 
 // ---- big views: open in the middle; side panels shrink and the core moves to the corner ----
 const BIG = {
+/*BIG*/
   email: {
     test: /\b(read|open|show)\b.*\b(e-?mail|mail|message)\b|\bava'?s (e-?mail|message)\b/i,
     build: () => panel("01", "Message", "From inbox", `
@@ -1113,10 +1130,11 @@ const BIG = {
     say: () => "Here's your week. Today's clear. Tomorrow's the busy one: work, the dentist, and dinner with Ava. Then work again, your cleaning with Doctor Patel, and the gym. Work the day after, the Saturday Market maybe on Saturday, and a reminder to call Grandpa on Sunday.",
     cues: ["Today", "Tomorrow", "Then work", "cleaning", "day after", "Saturday", "Grandpa"],
   },
+/*END BIG*/
 };
 let bigOpen = false;
-function openBig(kind) {
-  const b = $("big"); b.innerHTML = `<div class="pw" style="--dx:0px"><button class="x" type="button" aria-label="Close">&times;</button>${BIG[kind].build()}</div>`;
+function openBig(kind, ctx) {
+  const b = $("big"); b.innerHTML = `<div class="pw" style="--dx:0px"><button class="x" type="button" aria-label="Close">&times;</button>${BIG[kind].build(ctx)}</div>`;
   b.hidden = false; bigOpen = true; document.querySelector(".ui").classList.add("bigmode");
   b.querySelector(".x").addEventListener("click", closeBig);
   return b;
@@ -1321,8 +1339,9 @@ window.__vid = { startEar, printNow: (ms) => printOf(frames.filter(f => f.t >= p
 
 window.__ask = answer;   // used by tests
 setPalette("nova");
-setTimeout(() => { const t = greeting() + ". All systems are online. What can I help you with, sir?"; speakPiece(t, (i) => caption(t, i), runId).then(async () => { speaking = false; setState("Listening");
-  if (!vp && !new URLSearchParams(location.search).has("novid")) await enroll(); else startEar(); listen(); }); }, 600);
+function online() { const t = greeting() + ". All systems are online. What can I help you with, sir?"; speakPiece(t, (i) => caption(t, i), runId).then(async () => { speaking = false; setState("Listening");
+  if (!vp && !new URLSearchParams(location.search).has("novid")) await enroll(); else startEar(); listen(); }); }
+/*ONLINE*/setTimeout(online, 600);/*END ONLINE*/
 // browsers only allow the mic / voice after a first touch: any tap also starts listening
 addEventListener("pointerdown", () => { if (actx && actx.state === "suspended") actx.resume(); if (micBlocked) { micBlocked = false; hint(""); } listen(); }, { once: false, passive: true });
 }
