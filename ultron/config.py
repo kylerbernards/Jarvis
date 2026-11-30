@@ -75,5 +75,6 @@ def load_settings(env_file: str | os.PathLike | None = ".env") -> Settings:
         twilio_from_number=e("TWILIO_FROM_NUMBER", ""),
         owner_phone=e("OWNER_PHONE", ""),
         public_base_url=e("PUBLIC_BASE_URL", "").rstrip("/"),
-        data_dir=Path(e("ULTRON_DATA_DIR", "./data")),
+        # Railway tells us where an attached volume is mounted; use it so memory survives updates.
+        data_dir=Path(e("RAILWAY_VOLUME_MOUNT_PATH", "") or e("ULTRON_DATA_DIR", "./data")),
     )
