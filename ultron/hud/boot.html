@@ -18,7 +18,7 @@
   }
   [hidden] { display: none !important; }
   html, body { height: 100%; }
-  body { background: var(--void); color: var(--text); font-family: var(--display); overflow: hidden; }
+  body { background: transparent; color: var(--text); font-family: var(--display); overflow: hidden; }
   #stage { position: fixed; inset: 0; display: block; width: 100%; height: 100%; }
   .scan { position: fixed; inset: 0; pointer-events: none;
     background:
@@ -90,9 +90,24 @@
   @media (max-width: 760px) { .ui { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } .stack { display: none; } }
   #lab-flag ~ .ui .stack, #lab-flag ~ .ui .ui-top, #lab-flag ~ .controls, #lab-flag ~ .caption, #lab-flag ~ .corner { display: none !important; }
   #lab-flag ~ .ui { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+  /* Start-up floats over whatever is already on screen (Kyler 2026-11-30): no backdrop until the fly-in.
+     On the PC the launcher shows it in a see-through window; in a normal browser tab a stand-in desktop sits behind it. */
+  .desk { position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background: radial-gradient(ellipse at 22% 18%, #3d5a80 0%, transparent 55%), radial-gradient(ellipse at 80% 85%, #6b4f7a 0%, transparent 50%), linear-gradient(160deg, #1d2b3a, #2b2337); }
+  .desk i { position: absolute; border-radius: 8px; background: rgba(245, 247, 250, .9); box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+  .desk i::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 26px; border-radius: 8px 8px 0 0; background: rgba(210, 216, 226, .95); }
+  .desk .w1 { left: 6%; top: 10%; width: 38%; height: 46%; } .desk .w2 { right: 8%; top: 22%; width: 30%; height: 52%; opacity: .92; }
+  .desk .bar2 { left: 0; right: 0; bottom: 0; top: auto; height: 44px; border-radius: 0; background: rgba(20, 24, 32, .82); }
+  .desk .bar2::before { display: none; }
+  .desk small { position: absolute; left: 12px; bottom: 54px; font: 500 10px var(--mono); letter-spacing: .14em; color: rgba(255,255,255,.55); text-transform: uppercase; }
+  .overlay .desk, .live .desk, .live .scan { display: none; }
+  .scan { display: none; }
+  .live { background: var(--void); }
+  .corner { display: none; }
   .fallback { position: fixed; inset: 0; display: grid; place-items: center; color: var(--muted); font: 13px var(--mono); padding: 24px; text-align: center; }
 </style>
 
+<div class="desk" aria-hidden="true"><i class="w1"></i><i class="w2"></i><i class="bar2"></i><small>Stand-in for your desktop</small></div>
 <canvas id="stage" aria-label="Ultron's core starting up"></canvas>
 <div class="scan" aria-hidden="true"></div>
 <div class="corner tl" id="clock">--:--:--<br>Eugene, OR</div>
@@ -143,6 +158,7 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 
 const LAB = document.documentElement.dataset.lab === "1" || !!document.getElementById("lab-flag");
 const LOADING_RED = new THREE.Color("#ff2b2b");
@@ -163,10 +179,11 @@ const $ = (id) => document.getElementById(id);
 // ---------- renderer ----------
 const canvas = $("stage");
 let renderer;
-try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" }); }
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, premultipliedAlpha: true, powerPreference: "high-performance" }); }
 catch { $("fallback").hidden = false; throw new Error("no webgl"); }
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-renderer.setClearColor(0x030305, 1);
+renderer.setClearColor(0x030305, 0);   // see-through while starting up
+if (new URLSearchParams(location.search).has("overlay")) document.body.classList.add("overlay");
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200);
 const composer = new EffectComposer(renderer);
@@ -175,6 +192,14 @@ composer.addPass(renderPass);
 const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.8, 0.5, 0.18);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
+// Bloom writes solid alpha; while starting up, make the picture only as solid as it is bright,
+// so the dial and its glow float over whatever is already on the screen.
+const seeThrough = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, uSolid: { value: 0 } },
+  vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
+  fragmentShader: "uniform sampler2D tDiffuse; uniform float uSolid; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); float a = clamp((max(max(c.r, c.g), c.b) - .03) * 1.7, 0., 1.); gl_FragColor = vec4(min(c.rgb, vec3(1.)), mix(a, 1., uSolid)); }"
+});
+composer.addPass(seeThrough);
 
 // Every glowing material registers here with a brightness factor k, so one colour drives the whole core.
 const glow = [];
@@ -646,7 +671,8 @@ let revealed = false, running = true;
 let t0 = performance.now() / 1000, last = t0, onlineAt = null, settleFrom = null, flash = 0, stepShown = -1;
 const col = new THREE.Color(), white = new THREE.Color(1, 1, 1);
 
-function restart() { bloom.threshold = 0.18; mode = "boot"; renderPass.scene = scene; renderPass.camera = camera; speaking = false; try { speechSynthesis.cancel(); } catch {} document.body.classList.remove("diving"); $("ui").hidden = true; $("whiteout").style.opacity = 0; revealed = false; running || (running = true, requestAnimationFrame(frame));
+function goLive() { document.body.classList.add("live"); renderer.setClearAlpha(1); seeThrough.uniforms.uSolid.value = 1; }
+function restart() { document.body.classList.remove("live"); renderer.setClearAlpha(0); seeThrough.uniforms.uSolid.value = 0; bloom.threshold = 0.18; mode = "boot"; renderPass.scene = scene; renderPass.camera = camera; speaking = false; try { speechSynthesis.cancel(); } catch {} document.body.classList.remove("diving"); $("ui").hidden = true; $("whiteout").style.opacity = 0; revealed = false; running || (running = true, requestAnimationFrame(frame));
   t0 = performance.now() / 1000; onlineAt = null; settleFrom = null; stepShown = -1; segs.forEach(s => s.lit = 0);
   $("phase").textContent = "Loading"; }
 $("replay").addEventListener("click", restart);
@@ -658,7 +684,7 @@ function greeting() {
 
 function frame(nowMs) {
   const now = nowMs / 1000, dt = Math.min(now - last, 0.05), t = now - t0; last = now;
-  if (LAB && !revealed) { revealed = true; $("ui").hidden = false; $("whiteout").style.opacity = 0; mode = "interface"; renderPass.scene = burstScene; renderPass.camera = burstCam; layoutBurst(); }
+  if (LAB && !revealed) { revealed = true; goLive(); $("ui").hidden = false; $("whiteout").style.opacity = 0; mode = "interface"; renderPass.scene = burstScene; renderPass.camera = burstCam; layoutBurst(); }
   if (mode === "interface") { burstFrame(now, dt); requestAnimationFrame(frame); return; }
   const speed = reduceMotion ? 0.35 : 1;
   const p = Math.min(t / LOAD_SECONDS, 1);
@@ -745,9 +771,9 @@ function frame(nowMs) {
     camera.position.copy(camBase); camera.lookAt(0, camBase.y, 0);
   }
   if (dive >= 1 && !revealed) {
-    revealed = true; $("ui").hidden = false;
-    if (LAB) { mode = "interface"; renderPass.scene = burstScene; renderPass.camera = burstCam; layoutBurst(); setTimeout(() => say(greeting() + ". All systems are online."), 700); }
-    else { running = false; }   // the core joins the interface only once Kyler approves it
+    revealed = true; goLive(); $("ui").hidden = false;
+    mode = "interface"; renderPass.scene = burstScene; renderPass.camera = burstCam; layoutBurst();   // approved by Kyler 2026-11-30
+    setTimeout(() => say(greeting() + ". All systems are online."), 700);
     const w = $("whiteout"); w.style.transition = "opacity 0.9s ease"; requestAnimationFrame(() => { w.style.opacity = 0; });
     setTimeout(() => { w.style.transition = ""; }, 950);
   }
