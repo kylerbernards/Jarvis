@@ -197,7 +197,7 @@ composer.addPass(new OutputPass());
 const seeThrough = new ShaderPass({
   uniforms: { tDiffuse: { value: null }, uSolid: { value: 0 } },
   vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
-  fragmentShader: "uniform sampler2D tDiffuse; uniform float uSolid; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); float a = clamp((max(max(c.r, c.g), c.b) - .03) * 1.7, 0., 1.); gl_FragColor = vec4(min(c.rgb, vec3(1.)), mix(a, 1., uSolid)); }"
+  fragmentShader: "uniform sampler2D tDiffuse; uniform float uSolid; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); float a = clamp((max(max(c.r, c.g), c.b) - .07) * 2.2, 0., 1.); gl_FragColor = vec4(min(c.rgb, vec3(1.)), mix(a, 1., uSolid)); }"
 });
 composer.addPass(seeThrough);
 
@@ -343,7 +343,7 @@ heart.position.z = 1.25; core.add(heart);
 const heartRing = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.06, 10, 90), glowMat(THREE.MeshBasicMaterial, 1.2));
 heartRing.position.z = 1.2; core.add(heartRing);
 const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: radialTexture([[0, 0.9], [0.2, 0.35], [0.5, 0.08], [1, 0]]), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-halo.material.userData.k = 0.2; glow.push(halo.material); halo.scale.set(26, 26, 1); scene.add(halo);
+halo.material.userData.k = 0.2; glow.push(halo.material); halo.scale.set(26, 26, 1); halo.visible = false; scene.add(halo);   // Kyler: no red haze around the dial
 
 // ---------- H. orbiting dust ----------
 const dust = (() => {
@@ -352,7 +352,7 @@ const dust = (() => {
     p[i * 3] = Math.cos(a) * r; p[i * 3 + 1] = Math.sin(a) * r; p[i * 3 + 2] = (Math.random() - 0.5) * 3; }
   const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(p, 3));
   const pts = new THREE.Points(g, glowMat(THREE.PointsMaterial, 0.6, { size: 0.06, sizeAttenuation: true }));
-  scene.add(pts); return pts;
+  pts.visible = false; scene.add(pts); return pts;   // no stray dust outside the dial
 })();
 
 // =====================================================================
@@ -641,7 +641,7 @@ function burstFrame(now, dt) {
   if (!drag.on) { drag.vx *= 0.95; drag.vy *= 0.95; }
   burst.rotation.y += drag.vy + dt * (0.02 + 0.015 * Math.sin(now * 0.07)); burst.rotation.x += drag.vx + Math.sin(now * 0.05) * dt * 0.012;
   burstGlow.scale.setScalar(1.5 + Math.sin(now * 0.43) * 0.05);
-  bloom.strength = innerWidth < 600 ? 0.25 : 0.32; bloom.threshold = 0.75;
+  bloom.strength = innerWidth < 600 ? 0.25 : 0.32; bloom.threshold = 0.75; bloom.radius = innerWidth < 600 ? 0.3 : 0.5;
   composer.render();
 }
 
@@ -747,7 +747,7 @@ function frame(nowMs) {
   heart.material.color.copy(col).lerp(white, 0.5 + flash * 0.5);
   heart.scale.setScalar(1 + Math.sin(now * (onlineAt ? 2 : 7)) * 0.04 + flash * 0.25);
   light.color.copy(col); light.intensity = 25 + 25 * pulse + flash * 150;
-  bloom.strength = (innerWidth < 600 ? 0.45 : 0.75) + flash * 1.8 + (onlineAt ? 0 : Math.sin(now * 5) * 0.08);
+  bloom.strength = (innerWidth < 600 ? 0.22 : 0.32) + flash * 0.8; bloom.radius = 0.12; bloom.threshold = 0.3;   // crisp: glow hugs the lines
 
   // caption
   const css = "#" + col.getHexString();
