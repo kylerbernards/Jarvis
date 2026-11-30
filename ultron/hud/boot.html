@@ -359,7 +359,7 @@ const PALETTES = {
 // burst has its own strength, its own direction and its own set of lights, so no two words
 // look the same. In silence it breathes unevenly and now and then stirs on its own.
 const rnd = (a, b) => a + Math.random() * (b - a);
-const SLOTS = 8;
+const SLOTS = 12;
 const uniforms = {
   uTime: { value: 0 }, uTalk: { value: 0 }, uBreath: { value: 1 }, uSpin: { value: 0 },
   uBurst: { value: Array.from({ length: SLOTS }, () => new THREE.Vector4(0, 0, 1, -99)) },   // xyz = direction it leans, w = start time
@@ -382,11 +382,11 @@ float hit(vec3 d, float seed, out float fly){
   float sh = 0.; fly = 0.;
   for (int i = 0; i < ${SLOTS}; i++) {
     float age = uTime - uBurst[i].w; if (age < 0. || age > 4.) continue;
-    float env = (1. - exp(-age * 7.)) * exp(-age * 1.7);
+    float env = (1. - exp(-age * 4.)) * exp(-age * 1.2);
     float spot = pow(max(dot(d, uBurst[i].xyz), 0.), 5.);               // one small patch, in a new place each word
     float pick = step(0.72, h1(seed * 13.7 + uBurst[i].w * 3.1));        // plus a few random threads / lights
     sh  += uBurstAmp[i] * (spot * 0.8 + pick * 0.6) * env;
-    fly += uBurstAmp[i] * pick * (0.4 + 0.8 * h1(seed + uBurst[i].w)) * (1. - exp(-age * 5.)) * exp(-age * 1.4);
+    fly += uBurstAmp[i] * pick * (0.4 + 0.8 * h1(seed + uBurst[i].w)) * (1. - exp(-age * 3.5)) * exp(-age * 1.1);
   }
   return sh;
 }
@@ -396,7 +396,7 @@ vec3 loopPoint(vec4 L, float s, float u, out vec3 dir, out float shiver){
   p = vec3(p.x, p.y * cos(ax) - p.z * sin(ax), p.y * sin(ax) + p.z * cos(ax));
   p = vec3(p.x * cos(ay) + p.z * sin(ay), p.y, -p.x * sin(ay) + p.z * cos(ay));
   dir = p; float fly; shiver = hit(p, s, fly);
-  float r = RAD * L.w * uBreath * (1. + flowField(p) * (0.6 + 0.4 * L.w) * 1. + shiver * 0.22 + (0.02 + shiver * 0.14) * wob(u * 3., uTime * (0.3 + shiver), s));
+  float r = RAD * L.w * uBreath * (1. + flowField(p) * (0.6 + 0.4 * L.w) * 1. + shiver * 0.22 + (0.02 + shiver * 0.12) * wob(u * 3., uTime * (0.3 + shiver * 0.35), s));
   return p * r;
 }
 vec3 heat(float k){ return mix(mix(uHot, uMid, smoothstep(0.0, 0.55, k)), uEdge, smoothstep(0.55, 1.0, k)); }
@@ -424,15 +424,21 @@ const additive = (vs, fs) => new THREE.ShaderMaterial({ uniforms, transparent: t
     attribute vec3 aDir; attribute float aR, aSeed; varying vec3 vCol; varying float vA;
     void main(){
       // the fog churns on its own currents, more than the threads do
-      float sw = uTime * (.05 + fract(aSeed * 1.3) * .06);
+      float sw = uTime * (.03 + fract(aSeed * 1.3) * .035);
       vec3 swirl = vec3(aDir.x * cos(sw) - aDir.z * sin(sw), aDir.y, aDir.x * sin(sw) + aDir.z * cos(sw));
-      vec3 drift = vec3(snoise(swirl * 1.4 + vec3(uTime * .09, aSeed, 0.)), snoise(swirl * 1.4 + vec3(aSeed, uTime * .08, 1.)), snoise(swirl * 1.4 + vec3(2., aSeed, uTime * .07))) * .35;
+      vec3 drift = vec3(snoise(swirl * 1.2 + vec3(uTime * .05, aSeed, 0.)), snoise(swirl * 1.2 + vec3(aSeed, uTime * .045, 1.)), snoise(swirl * 1.2 + vec3(2., aSeed, uTime * .04))) * .28;
       float fly; float sh = hit(aDir, aSeed, fly);
-      vec3 p = normalize(swirl + drift) * aR * RAD * uBreath * (1. + sh * .45 + flowField(swirl) * aR * 1.6);
+      vec3 fd = normalize(swirl + drift);
+      // stay inside the threads: never past the innermost strands in this direction
+      float inner = RAD * .7 * uBreath * (1. + flowField(fd) * .55);
+      float want = aR * RAD * uBreath * (1. + sh * .3 + flowField(fd) * aR * 1.3);
+      float x = want / inner, soft = x / (1. + x * x * x * .25);       // eases off before the strands instead of piling up
+      vec3 p = fd * inner * soft * 1.05;
+      float edgeFade = 1. - smoothstep(.75, 1.2, x);
       vCol = heat(aR * .8);
-      vA = A_BASE * (1. - smoothstep(.6, 1.05, aR) * .7) * mix(.35, 1., facing(p));
+      vA = A_BASE * mix(.45, 1., edgeFade) * mix(.35, 1., facing(p));
       vec4 mv = modelViewMatrix * vec4(p, 1.);
-      gl_PointSize = (80. + 110. * fract(aSeed * 3.7)) * (10. / -mv.z);
+      gl_PointSize = (60. + 80. * fract(aSeed * 3.7)) * (1. - aR * .45) * (10. / -mv.z);
       gl_Position = projectionMatrix * mv;
     }`;
   const FOG_FS = `uniform vec3 uEdge; varying vec3 vCol; varying float vA; void main(){ float d = length(gl_PointCoord - .5) * 2.; float a = exp(-d * d * 3.) * max(1. - d, 0.); FOG_OUT }`;
@@ -442,7 +448,7 @@ const additive = (vs, fs) => new THREE.ShaderMaterial({ uniforms, transparent: t
   const fog = new THREE.Points(g, dense);
   fog.renderOrder = 2; burst.add(fog);
   // plus a glow layer on top so the fog shines from inside
-  const glowFog = new THREE.Points(g, additive(FOG_VS.replace("A_BASE", ".008"), FOG_FS.replace("FOG_OUT", "gl_FragColor = vec4(vCol * vA * a, 1.);")));
+  const glowFog = new THREE.Points(g, additive(FOG_VS.replace("A_BASE", ".014"), FOG_FS.replace("FOG_OUT", "gl_FragColor = vec4(vCol * vA * a, 1.);")));
   glowFog.renderOrder = 2; burst.add(glowFog);
 
 }
