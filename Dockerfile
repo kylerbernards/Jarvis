@@ -4,6 +4,5 @@ COPY pyproject.toml ./
 COPY ultron ./ultron
 RUN pip install --no-cache-dir .
 ENV ULTRON_DATA_DIR=/data PORT=8000
-VOLUME ["/data"]
 EXPOSE 8000
 CMD ["ultron-server"]
