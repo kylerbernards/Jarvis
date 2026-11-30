@@ -424,9 +424,12 @@ const additive = (vs, fs) => new THREE.ShaderMaterial({ uniforms, transparent: t
   const FOG_VS = `
     attribute vec3 aDir; attribute float aR, aSeed; varying vec3 vCol; varying float vA;
     void main(){
-      vec3 drift = vec3(sin(uTime * .05 + aSeed), sin(uTime * .04 + aSeed * 1.7), sin(uTime * .045 + aSeed * 2.3)) * .12;
+      // the fog churns on its own currents, more than the threads do
+      float sw = uTime * (.05 + fract(aSeed * 1.3) * .06);
+      vec3 swirl = vec3(aDir.x * cos(sw) - aDir.z * sin(sw), aDir.y, aDir.x * sin(sw) + aDir.z * cos(sw));
+      vec3 drift = vec3(snoise(swirl * 1.4 + vec3(uTime * .09, aSeed, 0.)), snoise(swirl * 1.4 + vec3(aSeed, uTime * .08, 1.)), snoise(swirl * 1.4 + vec3(2., aSeed, uTime * .07))) * .35;
       float fly; float sh = hit(aDir, aSeed, fly);
-      vec3 p = normalize(aDir + drift) * aR * RAD * uBreath * (1. + sh * .25 + flowField(aDir) * aR);
+      vec3 p = normalize(swirl + drift) * aR * RAD * uBreath * (1. + sh * .45 + flowField(swirl) * aR * 1.6);
       vCol = heat(aR * .8);
       vA = A_BASE * (1. - smoothstep(.6, 1.05, aR) * .7) * mix(.35, 1., facing(p));
       vec4 mv = modelViewMatrix * vec4(p, 1.);
