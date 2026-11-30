@@ -375,6 +375,22 @@ float flowField(vec3 d){
   float b = snoise(d * 1.9 + vec3(-uTime * 0.05, 3.1, uTime * 0.07));
   return a * 0.13 + b * 0.04;
 }
+// ONE body: strands, cloud and lights are all carried by this same slow current,
+// plus a soft bulge wherever the latest words land
+float spots(vec3 d){
+  float sh = 0.;
+  for (int i = 0; i < ${SLOTS}; i++) {
+    float age = uTime - uBurst[i].w; if (age < 0. || age > 4.) continue;
+    sh += uBurstAmp[i] * pow(max(dot(d, uBurst[i].xyz), 0.), 4.) * (1. - exp(-age * 4.)) * exp(-age * 1.2);
+  }
+  return sh;
+}
+vec3 body(vec3 p){
+  vec3 q = p * .42;
+  vec3 w = vec3(snoise(q + vec3(uTime * .08, 0., 0.)), snoise(q + vec3(5.2, uTime * .07, 1.3)), snoise(q + vec3(2.1, 7.7, uTime * .06))) * .45;
+  vec3 d = normalize(p);
+  return p + w + d * spots(d) * .6;
+}
 float h1(float n){ return fract(sin(n * 127.1) * 43758.5453); }
 float wob(float a, float t, float s){ return sin(a*3.+t*.7+s)*.5 + sin(a*5.-t*1.1+1.3+s)*.3 + sin(a*9.+t*.4+2.+s*2.)*.2; }
 // how hard the recent words are hitting a given direction
@@ -383,9 +399,8 @@ float hit(vec3 d, float seed, out float fly){
   for (int i = 0; i < ${SLOTS}; i++) {
     float age = uTime - uBurst[i].w; if (age < 0. || age > 4.) continue;
     float env = (1. - exp(-age * 4.)) * exp(-age * 1.2);
-    float spot = pow(max(dot(d, uBurst[i].xyz), 0.), 5.);               // one small patch, in a new place each word
     float pick = step(0.72, h1(seed * 13.7 + uBurst[i].w * 3.1));        // plus a few random threads / lights
-    sh  += uBurstAmp[i] * (spot * 0.8 + pick * 0.6) * env;
+    sh  += uBurstAmp[i] * pick * 0.6 * env;   // a few random strands also ripple
     fly += uBurstAmp[i] * pick * (0.4 + 0.8 * h1(seed + uBurst[i].w)) * (1. - exp(-age * 3.5)) * exp(-age * 1.1);
   }
   return sh;
@@ -396,8 +411,8 @@ vec3 loopPoint(vec4 L, float s, float u, out vec3 dir, out float shiver){
   p = vec3(p.x, p.y * cos(ax) - p.z * sin(ax), p.y * sin(ax) + p.z * cos(ax));
   p = vec3(p.x * cos(ay) + p.z * sin(ay), p.y, -p.x * sin(ay) + p.z * cos(ay));
   dir = p; float fly; shiver = hit(p, s, fly);
-  float r = RAD * L.w * uBreath * (1. + flowField(p) * (0.6 + 0.4 * L.w) * 1. + shiver * 0.22 + (0.02 + shiver * 0.12) * wob(u * 3., uTime * (0.3 + shiver * 0.35), s));
-  return p * r;
+  float r = RAD * L.w * uBreath * (1. + shiver * 0.08 + (0.02 + shiver * 0.08) * wob(u * 3., uTime * (0.3 + shiver * 0.35), s));
+  return body(p * r);
 }
 vec3 heat(float k){ return mix(mix(uHot, uMid, smoothstep(0.0, 0.55, k)), uEdge, smoothstep(0.55, 1.0, k)); }
 float facing(vec3 p){ return 0.12 + 0.88 * smoothstep(-RAD, RAD * 0.6, (modelMatrix * vec4(p, 1.)).z); }  // back of the ball fades into the fog
@@ -424,19 +439,19 @@ const additive = (vs, fs) => new THREE.ShaderMaterial({ uniforms, transparent: t
     attribute vec3 aDir; attribute float aR, aSeed; varying vec3 vCol; varying float vA;
     void main(){
       // the fog churns on its own currents, more than the threads do
-      float sw = uTime * (.03 + fract(aSeed * 1.3) * .035);
+      float sw = uTime * (.06 + fract(aSeed * 1.3) * .08) * (fract(aSeed * 7.1) > .5 ? 1. : -1.);   // currents turning both ways
       vec3 swirl = vec3(aDir.x * cos(sw) - aDir.z * sin(sw), aDir.y, aDir.x * sin(sw) + aDir.z * cos(sw));
-      vec3 drift = vec3(snoise(swirl * 1.2 + vec3(uTime * .05, aSeed, 0.)), snoise(swirl * 1.2 + vec3(aSeed, uTime * .045, 1.)), snoise(swirl * 1.2 + vec3(2., aSeed, uTime * .04))) * .28;
-      float fly; float sh = hit(aDir, aSeed, fly);
+      vec3 drift = vec3(snoise(swirl * 1.2 + vec3(uTime * .06, aSeed, 0.)), snoise(swirl * 1.2 + vec3(aSeed, uTime * .05, 1.)), snoise(swirl * 1.2 + vec3(2., aSeed, uTime * .045))) * .3;
       vec3 fd = normalize(swirl + drift);
       // stay inside the threads: never past the innermost strands in this direction
-      float inner = RAD * .7 * uBreath * (1. + flowField(fd) * .55);
-      float want = aR * RAD * uBreath * (1. + sh * .3 + flowField(fd) * aR * 1.3);
-      float x = want / inner, soft = x / (1. + x * x * x * .25);       // eases off before the strands instead of piling up
-      vec3 p = fd * inner * soft * 1.05;
+      float inner = RAD * .68 * uBreath;
+      float want = aR * RAD * uBreath * (1. + .1 * sin(uTime * (.2 + fract(aSeed * 2.9) * .25) + aSeed));
+      float x = want / inner, soft = x < .75 ? x : .75 + (x - .75) / (1. + (x - .75) * 4.);   // free inside, eases off just before the strands
+      vec3 p = body(fd * inner * soft);
       float edgeFade = 1. - smoothstep(.75, 1.2, x);
       vCol = heat(aR * .8);
-      vA = A_BASE * mix(.45, 1., edgeFade) * mix(.35, 1., facing(p));
+      float clump = .55 + .45 * (.5 + .5 * snoise(p * .8 + vec3(uTime * .12, -uTime * .09, uTime * .07)));   // denser patches drifting through
+      vA = A_BASE * clump * mix(.45, 1., edgeFade) * mix(.35, 1., facing(p));
       vec4 mv = modelViewMatrix * vec4(p, 1.);
       gl_PointSize = (60. + 80. * fract(aSeed * 3.7)) * (1. - aR * .45) * (10. / -mv.z);
       gl_Position = projectionMatrix * mv;
