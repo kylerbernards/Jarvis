@@ -109,7 +109,7 @@
   /* ---------- panels lab: panels pop up beside the core as Ultron answers ---------- */
   #panels-flag ~ .ui .stack .slot { display: none; }
   #panels-flag ~ .ui .stack { display: flex; flex-direction: column; gap: 14px; justify-content: center; }
-  #panels-flag ~ .ui #say-form, #panels-flag ~ .caption, #panels-flag ~ .controls, #panels-flag ~ .corner { display: none !important; }
+  #panels-flag ~ .ui .chips, #panels-flag ~ .ui .cap, #panels-flag ~ .ui .ask, #panels-flag ~ .ui #say-form, #panels-flag ~ .caption, #panels-flag ~ .controls, #panels-flag ~ .corner { display: none !important; }
   .big .ph .meta { margin-right: 30px; }
   :root { --acc: #7fd6ff; --hot: #ff7ad9; --glow: #7fd6ff; --pbg: rgba(6, 14, 24, .74); }
   .pw { transform-origin: center; animation: pwIn .62s cubic-bezier(.2,.8,.2,1) both; }
@@ -168,6 +168,8 @@
   .chips button:hover { color: #fff; border-color: var(--acc); }
   .ui-top b { text-shadow: 0 0 14px var(--acc); }
   .ui-top .st { transition: color .3s; } .muted .ui-top .st { color: #ff3b3b; text-shadow: 0 0 10px #ff2a2a; }
+  .ear { position: absolute; right: 0; top: 22px; font: 400 10px var(--mono); letter-spacing: .12em; color: var(--hot); }
+  .ui-top { position: relative; }
   .muted .cap .said { color: #ffb3b3; text-shadow: none; }
   #mic:disabled { opacity: .4; cursor: not-allowed; }
   /* big window: takes the middle, side panels shrink, the core slides to the corner */
@@ -1136,14 +1138,13 @@ PALETTES.muted = { hot: "#ffd9d2", mid: "#ff2323", edge: "#b80000", ring: "#ff3b
 let muted = false, freezeT = null, rec = null;
 const topState = document.querySelector(".ui-top span:last-child"); if (topState) topState.classList.add("st");
 function setMuted(on) {
-  muted = on; runId++; try { speechSynthesis.cancel(); } catch {} try { rec && rec.abort(); } catch {}
+  muted = on; runId++; try { speechSynthesis.cancel(); } catch {} try { recA && recA.abort(); } catch {}
   speaking = false; clearTimeout(freezeT);
   document.body.classList.toggle("muted", on);
   if (topState) topState.textContent = on ? "Muted" : "Online";
-  $("mic").disabled = on;
   if (on) { setPalette("muted"); setState("Muted"); caption("Muted. I'm not listening. Tap me when you need me.", 999);
     freezeT = setTimeout(() => { window.__frozen = true; }, 350); }
-  else { window.__frozen = false; setPalette("nova"); setState("Listening"); const t = "I'm listening."; speakPiece(t, (i) => caption(t, i), runId).then(() => { speaking = false; }); }
+  else { window.__frozen = false; setPalette("nova"); setState("Listening"); const t = "I'm listening."; speakPiece(t, (i) => caption(t, i), runId).then(() => { speaking = false; listen(); }); }
 }
 window.__tap = () => setMuted(!muted);
 ["chips", "ask", "big"].forEach(id => $(id).addEventListener("pointerup", (e) => e.stopPropagation()));
@@ -1160,16 +1161,25 @@ $("ask").addEventListener("submit", (e) => { e.preventDefault(); const q = $("q"
 $("chips").addEventListener("pointerdown", (e) => e.stopPropagation());
 $("ask").addEventListener("pointerdown", (e) => e.stopPropagation());
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-if (!SR) $("mic").hidden = true;
-else $("mic").addEventListener("click", () => {
-  if (muted) return;
-  const r = new SR(); rec = r; r.lang = "en-US"; r.interimResults = true;
-  $("mic").classList.add("rec"); $("mic").textContent = "Listening";
-  r.onresult = (e) => { const t = [...e.results].map(x => x[0].transcript).join(""); $("q").value = t; if (e.results[e.results.length - 1].isFinal) { $("q").value = ""; answer(t); } };
-  r.onend = r.onerror = () => { $("mic").classList.remove("rec"); $("mic").textContent = "Mic"; };
-  try { r.start(); } catch { r.onend(); }
-});
+let recA = null, micBlocked = false;
+const ear = document.createElement("span"); ear.className = "ear"; ear.hidden = true;
+document.querySelector(".ui-top").appendChild(ear);
+function hint(t) { ear.textContent = t; ear.hidden = !t; }
+// always listening (no typing): hears a question, answers it; ignores what it hears while it is talking
+function listen() {
+  if (!SR || muted || recA || micBlocked) return;
+  const r = new SR(); recA = r; r.lang = "en-US"; r.continuous = true; r.interimResults = false;
+  r.onresult = (e) => { const res = e.results[e.results.length - 1]; if (!res.isFinal) return;
+    const t = res[0].transcript.trim(); if (!t || speaking || muted) return; answer(t); };
+  r.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") { micBlocked = true; hint("Allow the microphone so I can hear you"); } };
+  r.onend = () => { recA = null; if (!muted && !micBlocked) setTimeout(listen, 250); };
+  try { r.start(); } catch { recA = null; }
+}
+if (!SR) hint("Voice needs Edge or Chrome");
+window.__ask = answer;   // used by tests
 setPalette("nova");
-setTimeout(() => { const t = greeting() + ". All systems are online. What can I help you with, sir?"; speakPiece(t, (i) => caption(t, i), runId).then(() => { speaking = false; setState("Listening"); }); }, 600);
+setTimeout(() => { const t = greeting() + ". All systems are online. What can I help you with, sir?"; speakPiece(t, (i) => caption(t, i), runId).then(() => { speaking = false; setState("Listening"); listen(); }); }, 600);
+// browsers only allow the mic / voice after a first touch: any tap also starts listening
+addEventListener("pointerdown", () => { if (micBlocked) { micBlocked = false; hint(""); } listen(); }, { once: false, passive: true });
 }
 </script>
