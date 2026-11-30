@@ -13,8 +13,14 @@ py -3 -m venv "$here\.venv"
 & "$here\.venv\Scripts\python.exe" -m pip install -r "$here\requirements.txt"
 
 if (-not (Test-Path "$here\launcher_config.ini")) {
-    Copy-Item "$here\launcher_config.example.ini" "$here\launcher_config.ini"
-    Write-Host "Created launcher_config.ini. Open it and fill in server_url and token."
+    $server = Read-Host "Ultron server address [https://jarvis-production-06c32074.up.railway.app]"
+    if (-not $server) { $server = "https://jarvis-production-06c32074.up.railway.app" }
+    $token = Read-Host "Paste ULTRON_TOKEN (copy it from Railway > Jarvis > Variables)"
+    $cfg = (Get-Content "$here\launcher_config.example.ini" -Raw)
+    $cfg = $cfg -replace "server_url = .*", "server_url = $server"
+    $cfg = $cfg -replace "token = .*", "token = $token"
+    Set-Content -Path "$here\launcher_config.ini" -Value $cfg -Encoding UTF8
+    Write-Host "Saved launcher_config.ini."
 }
 
 # Start at login, with no console window (pythonw)
@@ -26,5 +32,8 @@ $lnk.Arguments = "`"$here\ultron_launcher.py`""
 $lnk.WorkingDirectory = $here
 $lnk.Save()
 
-Write-Host "Installed. Ultron will listen for a double clap after you next log in."
-Write-Host "To start it now: double-click 'Ultron Launcher' in $startup"
+Write-Host "Testing: Ultron should read your brief now..."
+& "$here\.venv\Scripts\python.exe" "$here\ultron_launcher.py" --test
+
+Start-Process -FilePath "$here\.venv\Scripts\pythonw.exe" -ArgumentList "`"$here\ultron_launcher.py`"" -WorkingDirectory $here
+Write-Host "Installed and running. Clap twice to start Ultron. It also starts by itself whenever you log in."
