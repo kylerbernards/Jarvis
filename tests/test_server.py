@@ -104,3 +104,11 @@ def test_oauth_connector_flow():
         ref = c.post("/token", data={"grant_type": "refresh_token", "refresh_token": tok.json()["refresh_token"],
                                      "client_id": cid})
         assert ref.status_code == 200 and ref.json()["access_token"] != access
+        # sign-in survives a restart with a fresh database (same key)
+        app2, _, _ = build()
+        with TestClient(app2) as c2:
+            assert c2.post("/mcp", json=init, headers=auth).status_code == 200
+            assert c2.post("/token", data={"grant_type": "refresh_token",
+                                           "refresh_token": tok.json()["refresh_token"]}).status_code == 200
+        forged = access[:-2] + ("AA" if not access.endswith("AA") else "BB")
+        assert c.post("/mcp", json=init, headers={**headers, "Authorization": f"Bearer {forged}"}).status_code == 401
