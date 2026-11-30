@@ -216,6 +216,9 @@ class Ultron:
         data["pending_approvals"] = [
             {"id": a["id"], "summary": a["summary"]} for a in self.store.pending_approvals()
         ]
+        data["improvement_ideas"] = [
+            {"id": i["id"], "idea": i["idea"]} for i in self.store.improvements("proposed")
+        ]
         return data
 
 
@@ -243,4 +246,6 @@ def format_brief_plain(data: dict) -> str:
         lines.append("Headlines: " + " / ".join(h["title"] for h in data["headlines"][:3]) + ".")
     if data.get("pending_approvals"):
         lines.append(f"{len(data['pending_approvals'])} action(s) await your approval.")
+    if data.get("improvement_ideas"):
+        lines.append(f"I have {len(data['improvement_ideas'])} idea(s) for improving myself, when you have a moment.")
     return "\n".join(lines)

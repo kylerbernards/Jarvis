@@ -44,6 +44,26 @@ CREATE TABLE IF NOT EXISTS audit (
   action TEXT NOT NULL,
   detail TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS lessons (
+  id INTEGER PRIMARY KEY,
+  lesson TEXT NOT NULL,
+  source TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS feedback (
+  id INTEGER PRIMARY KEY,
+  rating TEXT NOT NULL,
+  comment TEXT NOT NULL,
+  context TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS improvements (
+  id INTEGER PRIMARY KEY,
+  idea TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'proposed',
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -154,6 +174,67 @@ class Store:
             (status, _now(), result, approval_id),
         )
         self.audit("kyler" if status != "failed" else "ultron", f"approval_{status}", f"#{approval_id} {result}")
+
+    # ---- learning: lessons, feedback, improvement ideas --------------------------
+
+    def add_lesson(self, lesson: str, source: str = "self") -> int | None:
+        lesson = lesson.strip()
+        if not lesson:
+            return None
+        existing = self._all("SELECT id FROM lessons WHERE lower(lesson) = ?", (lesson.lower(),))
+        if existing:
+            return int(existing[0]["id"])
+        cur = self._exec(
+            "INSERT INTO lessons (lesson, source, created_at) VALUES (?, ?, ?)", (lesson, source, _now())
+        )
+        self.audit("ultron", "lesson_learned", lesson)
+        return int(cur.lastrowid)
+
+    def lessons(self, limit: int = 60) -> list[dict]:
+        return self._all("SELECT * FROM lessons ORDER BY id DESC LIMIT ?", (limit,))
+
+    def lessons_text(self, limit: int = 60) -> str:
+        return "\n".join(f"- {r['lesson']}" for r in reversed(self.lessons(limit)))
+
+    def add_feedback(self, rating: str, comment: str = "", context: str = "") -> int:
+        assert rating in {"good", "bad"}
+        cur = self._exec(
+            "INSERT INTO feedback (rating, comment, context, created_at) VALUES (?, ?, ?, ?)",
+            (rating, comment.strip(), context[:2000], _now()),
+        )
+        self.audit("kyler", f"feedback_{rating}", comment)
+        return int(cur.lastrowid)
+
+    def feedback_since(self, since: str = "") -> list[dict]:
+        return self._all("SELECT * FROM feedback WHERE created_at > ? ORDER BY id", (since,))
+
+    def propose_improvement(self, idea: str, reason: str) -> int:
+        existing = self._all(
+            "SELECT id FROM improvements WHERE lower(idea) = ? AND status = 'proposed'", (idea.strip().lower(),)
+        )
+        if existing:
+            return int(existing[0]["id"])
+        cur = self._exec(
+            "INSERT INTO improvements (idea, reason, created_at) VALUES (?, ?, ?)", (idea.strip(), reason.strip(), _now())
+        )
+        self.audit("ultron", "improvement_proposed", idea)
+        return int(cur.lastrowid)
+
+    def improvements(self, status: str = "proposed") -> list[dict]:
+        return self._all("SELECT * FROM improvements WHERE status = ? ORDER BY id", (status,))
+
+    def set_improvement_status(self, improvement_id: int, status: str) -> bool:
+        assert status in {"proposed", "accepted", "rejected", "done"}
+        cur = self._exec("UPDATE improvements SET status = ? WHERE id = ?", (status, improvement_id))
+        return cur.rowcount > 0
+
+    def audit_since(self, since: str = "", actions: tuple[str, ...] = ()) -> list[dict]:
+        if actions:
+            marks = ",".join("?" * len(actions))
+            return self._all(
+                f"SELECT * FROM audit WHERE at > ? AND action IN ({marks}) ORDER BY id", (since, *actions)
+            )
+        return self._all("SELECT * FROM audit WHERE at > ? ORDER BY id", (since,))
 
     # ---- audit log & key/value ------------------------------------------------
 

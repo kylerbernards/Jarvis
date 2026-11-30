@@ -16,6 +16,7 @@ or spends is queued and waits for your "yes".
 | iCloud bridge | `ultron/bridge.py`, `ultron/icloud/` | Mail (IMAP/SMTP), calendar and reminders (CalDAV); also a connector for the Claude app |
 | Brain | `ultron/agent.py` | Claude with Ultron's tools, personality and rules |
 | Memory and approvals | `ultron/store.py` | Facts about you, chat history, approval queue, audit log (one SQLite file) |
+| Self-improvement | `ultron/improve.py` | Learns from mistakes and feedback; proposes upgrades to itself |
 | Watchers | `ultron/watchers.py` | Texts you about urgent email and calendar clashes |
 | Clap launcher | `launcher/` | Windows app: double clap → brief read aloud, Claude app opens |
 
@@ -28,6 +29,21 @@ or spends is queued and waits for your "yes".
   "file the receipts", "remind me to call Sam at 5".
 - **By text** to Ultron's number: anything you'd say in the app. Reply `yes 1234` or
   `no 1234` to approve or cancel a queued action. Text `brief` for the brief.
+
+## Always getting better
+
+Ultron is built to keep improving:
+
+- **Mistakes are recorded.** Every failed tool call, failed approval and watcher error
+  goes into the audit log.
+- **Your feedback teaches it.** Text `good`, or `bad: <what went wrong>` (in the Claude
+  app, just tell it). A correction becomes a lesson right away.
+- **Lessons stick.** Ultron reads its lessons before every reply and follows them.
+- **Daily self-review.** Once a day it reviews errors and feedback, writes new lessons,
+  and proposes bigger improvements (new features, faster ways, code fixes).
+- **You stay in charge.** Ultron never changes its own code or loosens its approval rules.
+  Improvement ideas show up in your brief; approve the ones you like and Claude builds them
+  as a pull request for you to review.
 
 ## Going live (one-time)
 

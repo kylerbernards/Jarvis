@@ -6,6 +6,9 @@ Endpoints
   POST /chat                   talk to Ultron                                  [token]
   POST /approvals/{id}/approve run a queued action                             [token]
   POST /approvals/{id}/deny    cancel a queued action                          [token]
+  POST /feedback               "good" / "bad" + why, so Ultron learns          [token]
+  GET  /improvements           lessons learned and improvement ideas           [token]
+  POST /improvements/review    run the self-review now                         [token]
   POST /sms                    Twilio webhook for texts from Kyler's phone     [Twilio signature]
   /mcp/<ULTRON_TOKEN>/         the iCloud bridge for the Claude app (MCP)
 """
@@ -26,15 +29,22 @@ from .bridge import create_bridge
 from .config import Settings, load_settings
 from .services import Ultron
 from .store import Store
-from . import watchers
+from . import improve, watchers
 
 WATCH_INTERVAL_SECONDS = 600
+REFLECT_INTERVAL_SECONDS = 24 * 3600
 APPROVE_RE = re.compile(r"^\s*(yes|y|approve|ok)\s*#?(\d{4})\s*$", re.I)
 DENY_RE = re.compile(r"^\s*(no|n|deny|cancel)\s*#?(\d{4})\s*$", re.I)
 
 
 class ChatIn(BaseModel):
     text: str
+    channel: str = "app"
+
+
+class FeedbackIn(BaseModel):
+    rating: str  # "good" or "bad"
+    comment: str = ""
     channel: str = "app"
 
 
@@ -51,6 +61,16 @@ def handle_owner_text(brain: Brain, text: str) -> str:
         return brain.svc.deny_approval(m.group(2))
     if text.strip().lower() in {"brief", "start", "wake up", "good morning"}:
         return brain.brief()
+    if fb := improve.parse_feedback(text):
+        rating, comment = fb
+        last = [h for h in brain.svc.store.history("sms", 4) if h["role"] == "assistant"]
+        brain.svc.store.add_feedback(rating, comment, last[-1]["content"] if last else "")
+        if rating == "good":
+            return "Noted."
+        if comment:
+            brain.svc.store.add_lesson(f"Kyler corrected me: {comment}", source="feedback")
+            return "Understood. I've made a note so it doesn't happen again."
+        return "Noted. Tell me what I got wrong and I'll learn from it."
     return brain.chat(text, channel="sms")
 
 
@@ -80,12 +100,22 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
             for alert in alerts:
                 await asyncio.to_thread(send_sms, settings, alert)
 
+    async def reflect_loop() -> None:
+        while True:
+            await asyncio.sleep(REFLECT_INTERVAL_SECONDS)
+            try:
+                await asyncio.to_thread(improve.reflect, brain)
+            except Exception as exc:
+                svc.store.audit("ultron", "reflect_error", str(exc))
+
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
-        task = asyncio.create_task(watch_loop()) if settings.sms_configured else None
+        tasks = [asyncio.create_task(reflect_loop())] if brain.client else []
+        if settings.sms_configured:
+            tasks.append(asyncio.create_task(watch_loop()))
         async with bridge.session_manager.run():
             yield
-        if task:
+        for task in tasks:
             task.cancel()
 
     app = FastAPI(title="Ultron", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -115,6 +145,24 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
     @app.post("/approvals/{approval_id}/deny", dependencies=[Depends(require_token)])
     def deny(approval_id: str) -> dict:
         return {"text": svc.deny_approval(approval_id)}
+
+    @app.post("/feedback", dependencies=[Depends(require_token)])
+    def feedback(body: FeedbackIn) -> dict:
+        if body.rating not in {"good", "bad"}:
+            raise HTTPException(status_code=422, detail="rating must be good or bad")
+        last = [h for h in svc.store.history(body.channel, 4) if h["role"] == "assistant"]
+        svc.store.add_feedback(body.rating, body.comment, last[-1]["content"] if last else "")
+        if body.rating == "bad" and body.comment:
+            svc.store.add_lesson(f"Kyler corrected me: {body.comment}", source="feedback")
+        return {"text": "Noted."}
+
+    @app.get("/improvements", dependencies=[Depends(require_token)])
+    def improvements() -> dict:
+        return {"proposed": svc.store.improvements("proposed"), "lessons": svc.store.lessons()}
+
+    @app.post("/improvements/review", dependencies=[Depends(require_token)])
+    def review_now() -> dict:
+        return improve.reflect(brain, force=True)
 
     @app.post("/sms")
     async def sms(request: Request) -> Response:
