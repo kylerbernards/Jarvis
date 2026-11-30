@@ -148,7 +148,12 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
 
     @app.get("/health")
     def health() -> dict:
-        return {"ok": True, "icloud": settings.icloud_configured, "brain": bool(brain.client), "sms": settings.sms_configured}
+        import os
+
+        return {"ok": True, "icloud": settings.icloud_configured, "brain": bool(brain.client),
+                "sms": settings.sms_configured,
+                # True when the data folder is a mounted volume, so memory survives redeploys
+                "memory_saved": os.path.ismount(str(settings.data_dir.resolve()))}
 
     @app.post("/brief", dependencies=[Depends(require_token)])
     def brief() -> dict:
