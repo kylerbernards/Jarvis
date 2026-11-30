@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en" data-theme="arc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ultron</title>
+<meta name="theme-color" content="#02070d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Ultron">
+<link rel="manifest" href="/hud/manifest.webmanifest">
+<link rel="icon" href="/hud/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/hud/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/hud/hud.css">
+</head>
+<body>
+<!--HUD-BODY-START-->
+<div class="backdrop" aria-hidden="true"><div class="grid"></div><div class="sweep"></div><div class="vignette"></div></div>
+
+<div id="boot" class="boot" aria-hidden="true">
+  <div class="boot-inner">
+    <div class="boot-mark">ULTRON</div>
+    <div class="boot-bar"><span></span></div>
+    <pre id="boot-log" class="boot-log"></pre>
+  </div>
+</div>
+
+<div id="lock" class="lock" hidden>
+  <form id="lock-form" class="lock-card panel">
+    <div class="panel-head"><span class="idx">00</span><span>Access</span></div>
+    <p>Enter your Ultron access key. It's the <b>ULTRON_TOKEN</b> value from Railway. You only do this once on each device.</p>
+    <input id="lock-key" type="password" autocomplete="current-password" placeholder="Access key" aria-label="Access key">
+    <button class="btn primary" type="submit">Unlock</button>
+    <p id="lock-error" class="lock-error" hidden>That key didn't work. Check it and try again.</p>
+  </form>
+</div>
+
+<div id="tap" class="tap" hidden><button class="btn primary" id="tap-btn" type="button">Tap to hear your brief</button></div>
+
+<header class="topbar">
+  <div class="brand"><svg viewBox="0 0 32 32" class="brand-glyph" aria-hidden="true"><circle cx="16" cy="16" r="13" /><circle cx="16" cy="16" r="6" /><path d="M16 1v6M16 25v6M1 16h6M25 16h6" /></svg><span class="brand-name">ULTRON</span><span class="brand-sub">Personal systems</span></div>
+  <div class="chips" id="chips"></div>
+  <div class="top-actions">
+    <button class="icon-btn" id="btn-refresh" type="button" title="Refresh (R)" aria-label="Refresh"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button>
+    <button class="icon-btn" id="btn-settings" type="button" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></button>
+  </div>
+</header>
+
+<main class="hud">
+  <section class="col col-left">
+    <article class="panel p-clock">
+      <div class="panel-head"><span class="idx">01</span><span>Chronometer</span><span class="head-meta" id="tz-label">Eugene</span></div>
+      <div class="clock">
+        <div class="clock-time"><span id="clock-hm">--:--</span><span class="clock-s" id="clock-s">00</span><span class="clock-ap" id="clock-ap"></span></div>
+        <div class="clock-date" id="clock-date">&nbsp;</div>
+        <div class="day-track"><div class="day-fill" id="day-fill"></div><div class="day-ticks"></div></div>
+        <div class="day-labels"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+      </div>
+    </article>
+
+    <article class="panel p-weather">
+      <div class="panel-head"><span class="idx">02</span><span>Atmosphere</span><span class="head-meta" id="city-label">Eugene, OR</span></div>
+      <div id="weather" class="weather"><div class="empty">Scanning…</div></div>
+    </article>
+
+    <article class="panel p-systems">
+      <div class="panel-head"><span class="idx">03</span><span>Systems</span><span class="head-meta" id="sync-label">—</span></div>
+      <ul id="systems" class="systems"></ul>
+    </article>
+  </section>
+
+  <section class="center">
+    <div class="core-wrap" id="core-wrap">
+      <canvas id="core" aria-hidden="true"></canvas>
+      <button id="core-btn" class="core-btn" type="button" aria-label="Talk to Ultron"></button>
+      <div class="core-ring-label" id="core-state">STANDBY</div>
+    </div>
+    <div class="transcript" id="transcript" aria-live="polite"></div>
+    <form class="command" id="command">
+      <button class="mic" id="mic" type="button" title="Talk (Space)" aria-label="Talk"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <input id="say" type="text" autocomplete="off" placeholder="Ask Ultron anything…" aria-label="Message Ultron">
+      <button class="send" type="submit" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
+    </form>
+    <div class="quick">
+      <button class="btn" type="button" id="btn-brief">Startup brief</button>
+      <button class="btn" type="button" data-say="What's on my calendar tomorrow?">Tomorrow</button>
+      <button class="btn" type="button" data-say="Anything in my email I should deal with?">Inbox check</button>
+      <button class="btn ghost" type="button" id="btn-stop" hidden>Stop</button>
+    </div>
+  </section>
+
+  <section class="col col-right">
+    <article class="panel p-schedule">
+      <div class="panel-head"><span class="idx">04</span><span>Schedule</span><span class="head-meta" id="sched-count">—</span></div>
+      <div id="schedule" class="schedule"><div class="empty">Scanning…</div></div>
+    </article>
+    <article class="panel p-reminders">
+      <div class="panel-head"><span class="idx">05</span><span>Reminders</span><span class="head-meta" id="rem-count">—</span></div>
+      <ul id="reminders" class="list"><li class="empty">Scanning…</li></ul>
+    </article>
+    <article class="panel p-mail">
+      <div class="panel-head"><span class="idx">06</span><span>Inbound</span><span class="head-meta" id="mail-count">—</span></div>
+      <ul id="mail" class="list"><li class="empty">Scanning…</li></ul>
+    </article>
+    <article class="panel p-approvals">
+      <div class="panel-head"><span class="idx">07</span><span>Awaiting your word</span><span class="head-meta" id="appr-count">—</span></div>
+      <ul id="approvals" class="list"><li class="empty">Scanning…</li></ul>
+    </article>
+  </section>
+</main>
+
+<footer class="ticker" aria-label="Headlines">
+  <div class="ticker-tag">NEWS FEED</div>
+  <div class="ticker-track"><div class="ticker-run" id="ticker"></div></div>
+</footer>
+
+<aside id="settings" class="drawer" hidden>
+  <div class="panel">
+    <div class="panel-head"><span class="idx">SET</span><span>Settings</span><button class="icon-btn" id="settings-close" type="button" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <label class="field"><span>Colour scheme</span>
+      <select id="set-theme"><option value="arc">Arc (cyan)</option><option value="crimson">Crimson (red)</option><option value="gold">Gold</option></select></label>
+    <label class="field"><span>Voice</span><select id="set-voice"></select></label>
+    <label class="field row"><input type="checkbox" id="set-mute"><span>Mute spoken replies</span></label>
+    <label class="field row"><input type="checkbox" id="set-motion"><span>Reduce motion</span></label>
+    <button class="btn" type="button" id="set-test">Test voice</button>
+    <button class="btn ghost" type="button" id="set-signout">Forget access key on this device</button>
+    <p class="fine">On iPhone: tap Share, then “Add to Home Screen” for a full-screen app.</p>
+  </div>
+</aside>
+<!--HUD-BODY-END-->
+<script src="/hud/hud.js"></script>
+</body>
+</html>

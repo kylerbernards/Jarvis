@@ -88,6 +88,8 @@
   .stage-foot button:focus-visible { outline: 1px solid var(--glow); outline-offset: 2px; }
   .pal { display: inline-flex; gap: 6px; }
   @media (max-width: 760px) { .ui { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } .stack { display: none; } }
+  #lab-flag ~ .ui .stack, #lab-flag ~ .ui .ui-top, #lab-flag ~ .controls, #lab-flag ~ .caption, #lab-flag ~ .corner { display: none !important; }
+  #lab-flag ~ .ui { grid-template-columns: 1fr; grid-template-rows: 1fr; }
   .fallback { position: fixed; inset: 0; display: grid; place-items: center; color: var(--muted); font: 13px var(--mono); padding: 24px; text-align: center; }
 </style>
 
@@ -142,6 +144,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 
+const LAB = document.documentElement.dataset.lab === "1" || !!document.getElementById("lab-flag");
 const LOADING_RED = new THREE.Color("#ff2b2b");
 const LOAD_SECONDS = 6.5;
 const STEPS = [
@@ -363,10 +366,15 @@ const uniforms = {
   uBurstAmp: { value: Array.from({ length: SLOTS }, () => 0) },
   uHot: { value: new THREE.Color() }, uMid: { value: new THREE.Color() }, uEdge: { value: new THREE.Color() },
 };
-const CORE = `
+const CORE = NOISE + `
 uniform float uTime, uTalk, uBreath, uSpin; uniform vec4 uBurst[${SLOTS}]; uniform float uBurstAmp[${SLOTS}];
 uniform vec3 uHot, uMid, uEdge;
-const float RAD = 2.4;
+const float RAD = 2.3;
+float flowField(vec3 d){
+  float a = snoise(d * 0.9 + vec3(uTime * 0.06, uTime * 0.045, uTime * 0.03));
+  float b = snoise(d * 1.9 + vec3(-uTime * 0.05, 3.1, uTime * 0.07));
+  return a * 0.24 + b * 0.09;
+}
 float h1(float n){ return fract(sin(n * 127.1) * 43758.5453); }
 float wob(float a, float t, float s){ return sin(a*3.+t*.7+s)*.5 + sin(a*5.-t*1.1+1.3+s)*.3 + sin(a*9.+t*.4+2.+s*2.)*.2; }
 // how hard the recent words are hitting a given direction
@@ -377,8 +385,8 @@ float hit(vec3 d, float seed, out float fly){
     float lean = 0.35 + 0.65 * max(dot(d, uBurst[i].xyz), 0.);          // each word leans a different way
     float pick = step(0.35, h1(seed * 13.7 + uBurst[i].w * 3.1));        // and moves a different set of lights
     float a = uBurstAmp[i] * lean;
-    sh  += a * exp(-age * 3.5) * min(age * 25., 1.);
-    fly += a * pick * (0.3 + 1.2 * h1(seed + uBurst[i].w)) * age * exp(-age * 2.4) * 4.;
+    sh  += a * (1. - exp(-age * 7.)) * exp(-age * 1.7);
+    fly += a * pick * (0.4 + 0.8 * h1(seed + uBurst[i].w)) * (1. - exp(-age * 5.)) * exp(-age * 1.4);
   }
   return sh;
 }
@@ -388,38 +396,39 @@ vec3 loopPoint(vec4 L, float s, float u, out vec3 dir, out float shiver){
   p = vec3(p.x, p.y * cos(ax) - p.z * sin(ax), p.y * sin(ax) + p.z * cos(ax));
   p = vec3(p.x * cos(ay) + p.z * sin(ay), p.y, -p.x * sin(ay) + p.z * cos(ay));
   dir = p; float fly; shiver = hit(p, s, fly);
-  float r = RAD * L.w * uBreath * (1. + shiver * 0.32 + (0.05 + shiver * 0.45 + uTalk * 0.06) * wob(u * 2., uTime * (0.45 + shiver * 1.5), s));
+  float r = RAD * L.w * uBreath * (1. + flowField(p) * (0.6 + 0.4 * L.w) * (1. + uTalk * 0.3) + shiver * 0.3 + 0.02 * wob(u * 2., uTime * 0.3, s));
   return p * r;
 }
 vec3 heat(float k){ return mix(mix(uHot, uMid, smoothstep(0.0, 0.55, k)), uEdge, smoothstep(0.55, 1.0, k)); }
-float facing(vec3 p){ return 0.03 + 0.97 * smoothstep(-RAD, RAD * 0.6, (modelMatrix * vec4(p, 1.)).z); }  // back of the ball fades into the fog
+float facing(vec3 p){ return 0.12 + 0.88 * smoothstep(-RAD, RAD * 0.6, (modelMatrix * vec4(p, 1.)).z); }  // back of the ball fades into the fog
 `;
 
 const burstScene = new THREE.Scene();
 const burstCam = new THREE.PerspectiveCamera(40, 1, 0.1, 200);
 const burst = new THREE.Group(); burstScene.add(burst);
-const LOOPS = Array.from({ length: 48 }, () => [rnd(0, 6.28), rnd(0, 6.28), rnd(0, 6.28), rnd(0.72, 1.05)]);
+const LOOPS = [...Array.from({ length: 46 }, () => [rnd(0, 6.28), rnd(0, 6.28), rnd(0, 6.28), rnd(0.72, 1.02)]),
+  ...Array.from({ length: 16 }, () => [rnd(0, 6.28), rnd(0, 6.28), rnd(0, 6.28), rnd(1.06, 1.26)])];   // faint outer wisps that drift free
 const additive = (vs, fs) => new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, vertexShader: CORE + vs, fragmentShader: fs });
 
 // fog: a soft, glowing body inside the ball so it isn't see-through
 {
   const N = 2600, a = { aDir: [], aR: [], aSeed: [] };
   for (let i = 0; i < N; i++) { const u = rnd(-1, 1), th = rnd(0, 6.283), s = Math.sqrt(1 - u * u);
-    a.aDir.push(s * Math.cos(th), s * Math.sin(th), u); a.aR.push(Math.pow(Math.random(), 0.45) * 0.95); a.aSeed.push(rnd(0, 50)); }
+    a.aDir.push(s * Math.cos(th), s * Math.sin(th), u); a.aR.push(Math.pow(Math.random(), 0.5) * 1.05); a.aSeed.push(rnd(0, 50)); }
   const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 3), 3));
   g.setAttribute("aDir", new THREE.Float32BufferAttribute(a.aDir, 3)); g.setAttribute("aR", new THREE.Float32BufferAttribute(a.aR, 1)); g.setAttribute("aSeed", new THREE.Float32BufferAttribute(a.aSeed, 1));
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 10);
   // a dark inner body first, so threads behind it are hidden rather than shining through
-  const body = new THREE.Mesh(new THREE.SphereGeometry(1.95, 48, 32), new THREE.MeshBasicMaterial({ color: 0x070914, transparent: true, opacity: 0.92, depthWrite: false }));
-  body.renderOrder = 1; burst.add(body);
+  const body = new THREE.Mesh(new THREE.SphereGeometry(1.95, 48, 32), new THREE.MeshBasicMaterial({ color: 0x070914, transparent: true, opacity: 0.6, depthWrite: false }));
+  body.renderOrder = 1;   // not added: its edge made a hard circle
   const FOG_VS = `
     attribute vec3 aDir; attribute float aR, aSeed; varying vec3 vCol; varying float vA;
     void main(){
       vec3 drift = vec3(sin(uTime * .05 + aSeed), sin(uTime * .04 + aSeed * 1.7), sin(uTime * .045 + aSeed * 2.3)) * .12;
       float fly; float sh = hit(aDir, aSeed, fly);
-      vec3 p = normalize(aDir + drift) * aR * RAD * uBreath * (1. + sh * .3);
+      vec3 p = normalize(aDir + drift) * aR * RAD * uBreath * (1. + sh * .25 + flowField(aDir) * aR);
       vCol = heat(aR * .8);
-      vA = A_BASE * (1. + sh * .8 + uTalk * .2) * mix(.35, 1., facing(p)) * (.75 + .25 * sin(uTime * (.15 + fract(aSeed) * .3) + aSeed));
+      vA = A_BASE * (1. - smoothstep(.6, 1.05, aR) * .7) * (1. + sh * .8 + uTalk * .2) * mix(.35, 1., facing(p)) * (.75 + .25 * sin(uTime * (.15 + fract(aSeed) * .3) + aSeed));
       vec4 mv = modelViewMatrix * vec4(p, 1.);
       gl_PointSize = (80. + 110. * fract(aSeed * 3.7)) * (10. / -mv.z);
       gl_Position = projectionMatrix * mv;
@@ -427,7 +436,7 @@ const additive = (vs, fs) => new THREE.ShaderMaterial({ uniforms, transparent: t
   const FOG_FS = `uniform vec3 uEdge; varying vec3 vCol; varying float vA; void main(){ float d = length(gl_PointCoord - .5) * 2.; float a = exp(-d * d * 3.) * max(1. - d, 0.); FOG_OUT }`;
   // dense, coloured fog you can't see through (normal blending covers what's behind it)
   const dense = new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false,
-    vertexShader: CORE + FOG_VS.replace("A_BASE", ".16"), fragmentShader: FOG_FS.replace("FOG_OUT", "gl_FragColor = vec4(mix(vCol, uEdge, .35) * .26, vA * a);") });
+    vertexShader: CORE + FOG_VS.replace("A_BASE", ".09"), fragmentShader: FOG_FS.replace("FOG_OUT", "gl_FragColor = vec4(mix(vCol, uEdge, .35) * .26, vA * a);") });
   const fog = new THREE.Points(g, dense);
   fog.renderOrder = 2; burst.add(fog);
   // plus a glow layer on top so the fog shines from inside
@@ -446,14 +455,14 @@ const additive = (vs, fs) => new THREE.ShaderMaterial({ uniforms, transparent: t
   const m = new THREE.LineSegments(g, additive(`
     attribute vec4 aLoop; attribute float aSeed, aU; varying vec3 vCol; varying float vA;
     void main(){ vec3 d; float sh; vec3 p = loopPoint(aLoop, aSeed, aU, d, sh);
-      vCol = heat(aLoop.w * .85); vA = (.22 + sh * .5 + uTalk * .08) * facing(p);
+      vCol = heat(min(aLoop.w * .85, 1.)); vA = (.17 + sh * .3 + uTalk * .05) * facing(p) * (aLoop.w > 1.05 ? .32 : 1.);
       gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.); }`,
     `varying vec3 vCol; varying float vA; void main(){ gl_FragColor = vec4(vCol * vA, 1.); }`));
   m.renderOrder = 3; burst.add(m);
 }
 // lights running along the threads; a word throws some of them off, then they find their way back
 {
-  const N = 2200, a = { aLoop: [], aSeed: [], aLS: [], aU: [], aSpeed: [] };
+  const N = 1300, a = { aLoop: [], aSeed: [], aLS: [], aU: [], aSpeed: [] };
   for (let i = 0; i < N; i++) { const li = Math.floor(Math.random() * LOOPS.length);
     a.aLoop.push(...LOOPS[li]); a.aLS.push(li * 1.618 + 0.3); a.aSeed.push(rnd(0, 50)); a.aU.push(rnd(0, 6.283)); a.aSpeed.push(rnd(0.05, 0.28) * (Math.random() < 0.5 ? -1 : 1)); }
   const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 3), 3));
@@ -466,7 +475,7 @@ const additive = (vs, fs) => new THREE.ShaderMaterial({ uniforms, transparent: t
       float u = aU + uTime * aSpeed * (1. + uTalk * 1.5);
       vec3 d; float sh; vec3 p = loopPoint(aLoop, aLS, u, d, sh);
       float fly; hit(d, aSeed, fly);
-      p += d * fly * 1.1;
+      p += d * fly * 0.45;
       float k = clamp(length(p) / (RAD * 1.25), 0., 1.);
       vCol = heat(k); vA = (.75 + .5 * fly) * facing(p);
       vec4 mv = modelViewMatrix * vec4(p, 1.);
@@ -489,7 +498,7 @@ function wordPulse(strength = 1) {
   const emphasis = Math.random() < 0.18 ? rnd(1.1, 1.5) : rnd(0.35, 0.9);
   uniforms.uBurstAmp.value[slot] = Math.min(1.6, strength * emphasis * (now - lastPulse < 0.12 ? 0.6 : 1));
   slot = (slot + 1) % SLOTS; lastPulse = now;
-  drag.vy += rnd(-0.006, 0.006) * strength; drag.vx += rnd(-0.004, 0.004) * strength;   // a small, different nudge each word
+  drag.vy += rnd(-0.0015, 0.0015) * strength;   // a faint, different drift each word
 }
 // quiet moments: it breathes unevenly and now and then has a "thought"
 let nextThought = 4;
@@ -583,7 +592,7 @@ function burstFrame(now, dt) {
 
   if (!drag.on) { drag.vx *= 0.95; drag.vy *= 0.95; }
   burst.rotation.y += drag.vy + dt * (0.02 + 0.015 * Math.sin(now * 0.07)); burst.rotation.x += drag.vx + Math.sin(now * 0.05) * dt * 0.012;
-  burstGlow.scale.setScalar(2.2 + recent * 0.9 + Math.sin(now * 0.43) * 0.1);
+  burstGlow.scale.setScalar(1.7 + recent * 0.7 + Math.sin(now * 0.43) * 0.1);
   bloom.strength = (innerWidth < 600 ? 0.3 : 0.4) + recent * 0.2; bloom.threshold = 0.72;
   composer.render();
 }
@@ -626,6 +635,7 @@ function greeting() {
 
 function frame(nowMs) {
   const now = nowMs / 1000, dt = Math.min(now - last, 0.05), t = now - t0; last = now;
+  if (LAB && !revealed) { revealed = true; $("ui").hidden = false; $("whiteout").style.opacity = 0; mode = "interface"; renderPass.scene = burstScene; renderPass.camera = burstCam; layoutBurst(); }
   if (mode === "interface") { burstFrame(now, dt); requestAnimationFrame(frame); return; }
   const speed = reduceMotion ? 0.35 : 1;
   const p = Math.min(t / LOAD_SECONDS, 1);
@@ -713,8 +723,8 @@ function frame(nowMs) {
   }
   if (dive >= 1 && !revealed) {
     revealed = true; $("ui").hidden = false;
-    mode = "interface"; renderPass.scene = burstScene; renderPass.camera = burstCam; layoutBurst();
-    setTimeout(() => say(greeting() + ". All systems are online."), 700);
+    if (LAB) { mode = "interface"; renderPass.scene = burstScene; renderPass.camera = burstCam; layoutBurst(); setTimeout(() => say(greeting() + ". All systems are online."), 700); }
+    else { running = false; }   // the core joins the interface only once Kyler approves it
     const w = $("whiteout"); w.style.transition = "opacity 0.9s ease"; requestAnimationFrame(() => { w.style.opacity = 0; });
     setTimeout(() => { w.style.transition = ""; }, 950);
   }
