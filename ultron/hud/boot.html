@@ -773,7 +773,7 @@ function frame(nowMs) {
   if (dive >= 1 && !revealed) {
     revealed = true; goLive(); $("ui").hidden = false;
     mode = "interface"; renderPass.scene = burstScene; renderPass.camera = burstCam; layoutBurst();   // approved by Kyler 2026-11-30
-    setTimeout(() => say(greeting() + ". All systems are online."), 700);
+    setTimeout(() => say(greeting() + ". All systems are online. What can I help you with, sir?"), 700);
     const w = $("whiteout"); w.style.transition = "opacity 0.9s ease"; requestAnimationFrame(() => { w.style.opacity = 0; });
     setTimeout(() => { w.style.transition = ""; }, 950);
   }
