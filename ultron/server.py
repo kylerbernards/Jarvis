@@ -84,6 +84,22 @@ def send_sms(settings: Settings, text: str) -> None:
     )
 
 
+class AddMcpSlash:
+    """Serve /mcp/<token> the same as /mcp/<token>/ instead of redirecting.
+
+    Behind Railway's proxy a redirect can point at http://, which the Claude app
+    refuses, so the connector must work with or without the trailing slash.
+    """
+
+    def __init__(self, app, prefix: str) -> None:
+        self.app, self.prefix = app, prefix
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"] == self.prefix:
+            scope = dict(scope, path=self.prefix + "/", raw_path=(self.prefix + "/").encode())
+        await self.app(scope, receive, send)
+
+
 def create_app(settings: Settings | None = None, svc: Ultron | None = None, brain: Brain | None = None) -> FastAPI:
     settings = settings or load_settings()
     if not settings.token or len(settings.token) < 24:
@@ -184,6 +200,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
         return sms_reply(reply)
 
     app.mount(f"/mcp/{settings.token}", mcp_app)
+    app.add_middleware(AddMcpSlash, prefix=f"/mcp/{settings.token}")
     return app
 
 
@@ -192,7 +209,13 @@ def main() -> None:
 
     import uvicorn
 
-    uvicorn.run(create_app(), host="0.0.0.0", port=int(os.environ.get("PORT", "8000")))
+    uvicorn.run(
+        create_app(),
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", "8000")),
+        proxy_headers=True,
+        forwarded_allow_ips="*",  # Railway's proxy terminates HTTPS
+    )
 
 
 if __name__ == "__main__":
