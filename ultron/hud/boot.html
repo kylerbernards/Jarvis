@@ -67,7 +67,7 @@
   .stack { display: grid; gap: 14px; grid-template-rows: repeat(3, 1fr); min-height: 0; }
   .stage { position: relative; container-type: size; min-height: 0; touch-action: none; cursor: grab; }
   .stage:active { cursor: grabbing; }
-  .hud-ring { position: absolute; left: 50%; top: 46%; width: min(96cqw, 84cqh); height: min(96cqw, 84cqh); translate: -50% -50%;
+  .hud-ring { display: none; position: absolute; left: 50%; top: 46%; width: min(96cqw, 84cqh); height: min(96cqw, 84cqh); translate: -50% -50%;
     pointer-events: none; overflow: visible; scale: calc(1 + var(--talk, 0) * 0.06); }
   .hud-ring circle, .hud-ring path { fill: none; stroke: var(--ring); }
   .hud-ring .r1 { stroke-width: .8; opacity: .85; filter: drop-shadow(0 0 2px var(--ring)); }
@@ -122,7 +122,7 @@
     <form class="stage-foot" id="say-form">
       <input id="say" type="text" autocomplete="off" placeholder="Type something for Ultron to say" aria-label="Words for Ultron to say">
       <button type="button" id="talk">Talk</button>
-      <span class="pal"><button type="button" data-pal="red" aria-pressed="true">Red</button><button type="button" data-pal="nova" aria-pressed="false">Blue / pink</button></span>
+      <span class="pal"><button type="button" data-pal="red" aria-pressed="false">Red</button><button type="button" data-pal="nova" aria-pressed="true">Blue / pink</button></span>
     </form>
   </div>
   <div class="stack"><div class="slot"></div><div class="slot"></div><div class="slot"></div></div>
@@ -364,37 +364,38 @@ float reach(vec3 d, float seed){
   float talk = uAmp * (0.55 + 0.9 * max(snoise(d * 2.6 + vec3(0., uTime * 2.6, 0.)), -0.2));
   float pull = pow(max(dot(d, uPointer), 0.), 10.) * 0.55 * uPointerOn;
   float ripple = exp(-uRipple * 4.) * 0.4 * (0.6 + 0.4 * snoise(d * 5. + uRipple));
-  return 1.0 + 0.6 * n + 0.2 * n2 + talk + pull + ripple;
+  return 1.0 + 0.32 * n + 0.12 * n2 + talk + pull + ripple;
 }`;
 
 const burstScene = new THREE.Scene();
 const burstCam = new THREE.PerspectiveCamera(40, 1, 0.1, 200);
 const burst = new THREE.Group(); burstScene.add(burst);
 
-// rays
+// fibres: radial strands, crossing chords and a crumpled outer skin
 {
-  const N = 6500, dir = new Float32Array(N * 6), len = new Float32Array(N * 2), tip = new Float32Array(N * 2), seed = new Float32Array(N * 2);
-  for (let i = 0; i < N; i++) {
-    const u = Math.random() * 2 - 1, th = Math.random() * Math.PI * 2, s = Math.sqrt(1 - u * u);
-    const d = [s * Math.cos(th), s * Math.sin(th), u];
-    const L = Math.random() < 0.03 ? 1.15 + Math.random() * 0.4 : 0.25 + Math.pow(Math.random(), 0.7) * 0.75;
-    const sd = Math.random() * 10;
-    for (let k = 0; k < 2; k++) { dir.set(d, (i * 2 + k) * 3); len[i * 2 + k] = L; tip[i * 2 + k] = k; seed[i * 2 + k] = sd; }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 6), 3));
-  g.setAttribute("aDir", new THREE.BufferAttribute(dir, 3)); g.setAttribute("aLen", new THREE.BufferAttribute(len, 1));
-  g.setAttribute("aTip", new THREE.BufferAttribute(tip, 1)); g.setAttribute("aSeed", new THREE.BufferAttribute(seed, 1));
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const randDir = () => { const u = rnd(-1, 1), th = rnd(0, Math.PI * 2), s = Math.sqrt(1 - u * u); return new THREE.Vector3(s * Math.cos(th), s * Math.sin(th), u); };
+  const near = (d, spread) => d.clone().add(randDir().multiplyScalar(spread)).normalize();
+  const dirs = [], rads = [], seeds = [];
+  const add = (n, rA, rB, spread) => { for (let i = 0; i < n; i++) {
+    const a = randDir(), b = near(a, spread), sd = Math.random() * 10;
+    dirs.push(a.x, a.y, a.z, b.x, b.y, b.z); rads.push(rnd(...rA), rnd(...rB)); seeds.push(sd, sd); } };
+  add(3200, [0.02, 0.35], [0.45, 1.0], 0.35);   // strands from the hot centre
+  add(2600, [0.25, 0.9], [0.25, 0.95], 0.9);    // threads crossing the cloud
+  add(2600, [0.8, 1.05], [0.82, 1.12], 0.22);   // crumpled pink skin
+  const N = rads.length, g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+  g.setAttribute("aDir", new THREE.Float32BufferAttribute(dirs, 3));
+  g.setAttribute("aR", new THREE.Float32BufferAttribute(rads, 1));
+  g.setAttribute("aSeed", new THREE.Float32BufferAttribute(seeds, 1));
   const m = new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: SHAPE + `
-      attribute vec3 aDir; attribute float aLen, aTip, aSeed; uniform vec3 uHot, uMid, uEdge; varying vec3 vCol; varying float vA;
+      attribute vec3 aDir; attribute float aR, aSeed; uniform vec3 uHot, uMid, uEdge; varying vec3 vCol; varying float vA;
       void main(){
-        float r = reach(aDir, aSeed);
-        float inner = 0.08 + pow(fract(aSeed), 1.5) * 1.3;
-        float rad = aTip > 0.5 ? inner + aLen * r * 2.6 : inner;
-        float k = clamp(aLen * r * 0.75, 0., 1.);
-        vCol = aTip > 0.5 ? mix(uMid, uEdge, smoothstep(0.2, 0.8, k)) : mix(uHot, uMid, smoothstep(0.1, 1.0, inner));
-        vA = aTip > 0.5 ? 0.02 + 0.05 * (1. - k) + uAmp * 0.05 : 0.035 + uAmp * 0.04;
+        float wob = 1. + 0.08 * snoise(aDir * 6. + vec3(uTime * 0.5, aSeed, 0.));
+        float rad = aR * reach(aDir, aSeed) * wob * 2.0;
+        vCol = mix(mix(uHot, uMid, smoothstep(0.0, 0.25, aR)), uEdge, smoothstep(0.5, 0.9, aR));
+        vA = (0.012 + 0.05 * smoothstep(0.15, 0.6, aR) + 0.03 * smoothstep(0.75, 1.0, aR)) * (1. + uAmp * 0.8);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(aDir * rad, 1.);
       }`,
     fragmentShader: `varying vec3 vCol; varying float vA; void main(){ gl_FragColor = vec4(vCol * vA, 1.); }` });
@@ -413,8 +414,8 @@ const sparks = (() => {
       attribute vec3 aDir; attribute float aSeed; uniform vec3 uHot, uEdge; varying vec3 vCol; varying float vA;
       void main(){
         float f = fract(aSeed * 7.13 + uTime * (0.04 + fract(aSeed) * 0.08));
-        float rad = (0.3 + f * 1.15) * reach(aDir, aSeed) * 2.4;
-        vCol = mix(uHot, uEdge, f); vA = (1. - f) * 0.22;
+        float rad = (0.3 + f * 1.15) * reach(aDir, aSeed) * 2.0;
+        vCol = mix(uHot, uEdge, f); vA = (1. - f) * 0.12;
         vec4 mv = modelViewMatrix * vec4(aDir * rad, 1.);
         gl_PointSize = (1.5 + 2.5 * (1. - f)) * (12. / -mv.z);
         gl_Position = projectionMatrix * mv;
@@ -487,7 +488,7 @@ function setPalette(name) {
   document.documentElement.style.setProperty("--ring", p.ring);
   document.querySelectorAll("[data-pal]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.pal === name)));
 }
-setPalette("red");
+setPalette("nova");
 
 function layoutBurst() {
   const w = innerWidth, h = innerHeight, r = stageEl().getBoundingClientRect();
@@ -511,8 +512,8 @@ function burstFrame(now, dt) {
   burst.rotation.y += drag.vy + dt * 0.06; burst.rotation.x += drag.vx + Math.sin(now * 0.2) * dt * 0.03;
   const breathe = 1 + Math.sin(now * 0.8) * 0.02 + talkLevel * 0.12;
   burst.scale.setScalar(breathe);
-  burstGlow.scale.setScalar(1.1 + talkLevel * 1.2 + Math.sin(now * 1.3) * 0.2 + (ripple < 0.6 ? (0.6 - ripple) * 3 : 0));
-  bloom.strength = (innerWidth < 600 ? 0.35 : 0.5) + talkLevel * 0.5; bloom.threshold = 0.45;
+  burstGlow.scale.setScalar(0.9 + talkLevel * 1.0 + Math.sin(now * 1.3) * 0.2 + (ripple < 0.6 ? (0.6 - ripple) * 3 : 0));
+  bloom.strength = (innerWidth < 600 ? 0.35 : 0.5) + talkLevel * 0.5; bloom.threshold = 0.6;
 
   const lvl = $("lvl"); if (lvl) lvl.textContent = (talkLevel * 100).toFixed(1).padStart(4, "0");
   const ringEl = $("hud-ring"); if (ringEl) ringEl.style.setProperty("--talk", talkLevel.toFixed(3));

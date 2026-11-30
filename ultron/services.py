@@ -57,7 +57,7 @@ class Ultron:
             calendar = ICloudCalendar(settings.icloud_username, settings.icloud_app_password, settings.timezone)
         self._mail = mail
         self._calendar = calendar
-        self._weather_fn = weather_fn or (lambda: info.weather(settings.lat, settings.lon))
+        self._weather_fn = weather_fn or (lambda: info.weather(settings.lat, settings.lon, periods=4))
         self._news_fn = news_fn or (lambda: info.headlines(5))
 
     @property
