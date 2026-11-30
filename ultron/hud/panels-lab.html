@@ -111,6 +111,9 @@
   #panels-flag ~ .ui .stack { display: flex; flex-direction: column; gap: 14px; justify-content: center; }
   #panels-flag ~ .ui .chips, #panels-flag ~ .ui .cap, #panels-flag ~ .ui .ask, #panels-flag ~ .ui #say-form, #panels-flag ~ .caption, #panels-flag ~ .controls, #panels-flag ~ .corner { display: none !important; }
   .big .ph .meta { margin-right: 30px; }
+  .vid .rw { opacity: .3; transform: none; padding: 14px 12px; } .vid .rw.in { opacity: .45; } .vid .rw.hot { opacity: 1; }
+  .vid .rw .t { white-space: normal; font-size: clamp(16px, 2.2vw, 22px); line-height: 1.4; }
+  .big:has(.vid) .x { display: none; }
   :root { --acc: #7fd6ff; --hot: #ff7ad9; --glow: #7fd6ff; --pbg: rgba(6, 14, 24, .74); }
   .pw { transform-origin: center; animation: pwIn .62s cubic-bezier(.2,.8,.2,1) both; }
   .pw.out { animation: pwOut .38s ease both; }
@@ -1170,16 +1173,152 @@ function listen() {
   if (!SR || muted || recA || micBlocked) return;
   const r = new SR(); recA = r; r.lang = "en-US"; r.continuous = true; r.interimResults = false;
   r.onresult = (e) => { const res = e.results[e.results.length - 1]; if (!res.isFinal) return;
-    const t = res[0].transcript.trim(); if (!t || speaking || muted) return; answer(t); };
+    const t = res[0].transcript.trim(); if (!t || speaking || muted || enrolling) return; heard(t); };
   r.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") { micBlocked = true; hint("Allow the microphone so I can hear you"); } };
   r.onend = () => { recA = null; if (!muted && !micBlocked) setTimeout(listen, 250); };
   try { r.start(); } catch { recA = null; }
 }
 if (!SR) hint("Voice needs Edge or Chrome");
+
+// =====================================================================
+// VOICE ID: Ultron only answers Kyler. A one-time setup (read three lines out loud) saves a
+// voiceprint on this device only (never sent anywhere). Speech that doesn't match is ignored.
+// It's a lightweight sound-of-your-voice match, not bank-grade security.
+// =====================================================================
+const VID_KEY = "ultron.voiceprint.v1";
+let vp = null; try { vp = JSON.parse(localStorage.getItem(VID_KEY) || "null"); } catch {}
+let enrolling = false, an = null, actx = null, td, fd, melFB, frames = [], noise = 1e-3, sr = 48000;
+const hz2mel = (f) => 2595 * Math.log10(1 + f / 700), mel2hz = (m) => 700 * (10 ** (m / 2595) - 1);
+const FN = 1024;
+function makeMel() {
+  const n = 26, lo = hz2mel(80), hi = hz2mel(7600), bins = FN / 2;
+  const pts = [...Array(n + 2)].map((_, i) => mel2hz(lo + (hi - lo) * i / (n + 1)) * FN / sr);
+  return [...Array(n)].map((_, m) => { const a = pts[m], b = pts[m + 1], c = pts[m + 2], w = new Float32Array(bins);
+    for (let k = 0; k < bins; k++) w[k] = k < a || k > c ? 0 : k <= b ? (k - a) / (b - a || 1) : (c - k) / (c - b || 1); return w; });
+}
+const HANN = Float32Array.from({ length: FN }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (FN - 1)));
+function power(x) {   // radix-2 FFT power spectrum of one windowed frame
+  const re = new Float32Array(FN), im = new Float32Array(FN);
+  for (let i = 0; i < FN; i++) re[i] = x[i] * HANN[i];
+  for (let i = 1, j = 0; i < FN; i++) { let bit = FN >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; } }
+  for (let len = 2; len <= FN; len <<= 1) { const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang);
+    for (let i = 0; i < FN; i += len) { let cr = 1, ci = 0;
+      for (let k = 0; k < len / 2; k++) { const a = i + k, b = a + len / 2, tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti; const nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr; } } }
+  const p = new Float32Array(FN / 2); for (let k = 0; k < FN / 2; k++) p[k] = re[k] * re[k] + im[k] * im[k]; return p;
+}
+async function startEar() {
+  if (an) return true;
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false } });
+    actx = new (window.AudioContext || window.webkitAudioContext)(); sr = actx.sampleRate; melFB = makeMel();
+    const src = actx.createMediaStreamSource(st);
+    an = actx.createScriptProcessor(4096, 1, 1);   // hands over every sample, even when the page is busy drawing
+    an.onaudioprocess = (ev) => { const x = ev.inputBuffer.getChannelData(0); const t = performance.now();
+      for (let o = 0; o + FN <= x.length; o += FN / 2) analyse(x.subarray(o, o + FN), t - (x.length - o) / sr * 1000); };
+    const mute = actx.createGain(); mute.gain.value = 0;
+    src.connect(an); an.connect(mute); mute.connect(actx.destination);
+    return true;
+  } catch { return false; }
+}
+function analyse(x, now) {
+  let e = 0; for (let i = 0; i < FN; i++) e += x[i] * x[i]; e /= FN;
+  noise = e < noise ? noise * 0.8 + e * 0.2 : noise * 1.002;
+  const voiced = e > noise * 8 && e > 2e-6;
+  if (!voiced) { frames.push({ t: now, v: false }); trim(now); return; }
+  const pw = power(x), mel = melFB.map(w => { let s = 0; for (let k = 0; k < w.length; k++) s += w[k] * pw[k]; return Math.log(s + 1e-10); });
+  const c = []; for (let k = 1; k <= 12; k++) { let s = 0; for (let m = 0; m < 26; m++) s += mel[m] * Math.cos(Math.PI * k * (m + 0.5) / 26); c.push(s); }
+  let best = 0, lag = 0; const L0 = Math.floor(sr / 400), L1 = Math.floor(sr / 70), N = FN - L1;
+  let e0 = 0; for (let i = 0; i < N; i++) e0 += x[i] * x[i];
+  for (let L = L0; L <= L1; L++) { let s = 0, e1 = 0; for (let i = 0; i < N; i++) { s += x[i] * x[i + L]; e1 += x[i + L] * x[i + L]; } const r = s / Math.sqrt(e0 * e1 + 1e-12); if (r > best) { best = r; lag = L; } }
+  frames.push({ t: now, v: true, c, p: best > 0.55 ? sr / lag : 0, s: speaking });
+  trim(now);
+}
+function trim(now) { while (frames.length && now - frames[0].t > 15000) frames.shift(); }
+function printOf(fs) {
+  const v = fs.filter(f => f.v && !f.s); if (v.length < 40) return null;
+  const m = Array(12).fill(0), sd = Array(12).fill(0);
+  v.forEach(f => f.c.forEach((x, i) => m[i] += x / v.length));
+  v.forEach(f => f.c.forEach((x, i) => sd[i] += (x - m[i]) ** 2 / v.length));
+  const ps = v.map(f => f.p).filter(Boolean).sort((a, b) => a - b);
+  return { m, sd: sd.map(Math.sqrt), p: ps.length > 5 ? ps[ps.length >> 1] : 0, n: v.length };
+}
+function vdist(a, b, scale) {
+  let d = 0; for (let i = 0; i < 12; i++) d += ((a.m[i] - b.m[i]) / (scale[i] + 1e-3)) ** 2;
+  d = Math.sqrt(d / 12);
+  if (a.p && b.p) d += 1.5 * Math.abs(Math.log(a.p / b.p));
+  return d;
+}
+const wait2 = (ms) => new Promise(r => setTimeout(r, ms));
+// one line read aloud: wait for enough voice followed by a pause
+async function captureLine(maxMs = 14000) {
+  const t0 = performance.now();
+  while (performance.now() - t0 < maxMs) {
+    await wait2(150);
+    const fs = frames.filter(f => f.t >= t0), voiced = fs.filter(f => f.v && !f.s);
+    const lastV = voiced.length ? voiced[voiced.length - 1].t : 0;
+    if (voiced.length > 140 && performance.now() - lastV > 800) return fs;
+  }
+  return frames.filter(f => f.t >= t0);
+}
+const LINES = [
+  "Ultron, it's me. Remember the sound of my voice.",
+  "The quick brown fox jumps over the lazy dog near the river bank.",
+  "Check my calendar, read my email, and tell me the weather in Eugene.",
+];
+async function enroll() {
+  if (!(await startEar())) { hint("Voice ID needs the microphone"); return false; }
+  enrolling = true; runId++; clearPanels();
+  const b = openBig("voice"); await wait2(400);
+  const say1 = "Before we start, I need to learn your voice. Read each line on the screen out loud, at your normal volume.";
+  await speakPiece(say1, () => {}, runId); speaking = false; await wait2(400);
+  const parts = [];
+  let tries = 0;
+  for (let i = 0; i < LINES.length && tries < 7; i++, tries++) {
+    b.querySelectorAll(".rw").forEach((r, k) => { r.classList.toggle("hot", k === i); r.classList.toggle("in", k <= i); });
+    const fs = await captureLine(); const pr = printOf(fs);
+    if (pr) parts.push(pr); else { i--; const t = "I didn't quite catch that. Try that line again."; await speakPiece(t, () => {}, runId); speaking = false; }
+    if (parts.length >= 3) break;
+  }
+  if (parts.length < 2) { enrolling = false; closeBig(); hint("Voice setup didn't finish. Say: learn my voice"); return false; }
+  const all = printOf(frames.filter(f => f.v && !f.s).slice(-600)) || parts[0];
+  const scale = all.sd;
+  let worst = 0;
+  parts.forEach((pr, i) => { const rest = parts.filter((_, k) => k !== i); const m = Array(12).fill(0); rest.forEach(r => r.m.forEach((x, j) => m[j] += x / rest.length));
+    const ps = rest.map(r => r.p).filter(Boolean); worst = Math.max(worst, vdist(pr, { m, p: ps.length ? ps.reduce((a, b) => a + b) / ps.length : 0 }, scale)); });
+  const m = Array(12).fill(0); parts.forEach(r => r.m.forEach((x, j) => m[j] += x / parts.length));
+  const ps = parts.map(r => r.p).filter(Boolean);
+  vp = { m, p: ps.length ? ps.reduce((a, b) => a + b) / ps.length : 0, scale, thr: Math.max(0.55, worst * 1.8) };
+  try { localStorage.setItem(VID_KEY, JSON.stringify(vp)); } catch {}
+  b.querySelectorAll(".rw").forEach(r => { r.classList.add("in"); r.classList.remove("hot"); });
+  const t = "Got it. From now on, I'll only answer to you."; await speakPiece(t, () => {}, runId); speaking = false;
+  closeBig(); enrolling = false; setState("Listening"); return true;
+}
+BIG.voice = { test: /^$/, build: () => `<div class="vid">${panel("ID", "Voice ID", "Read each line out loud", rows(LINES.map((l, i) => [String(i + 1).padStart(2, "0"), l, "", ""])))}</div>`, say: () => "", cues: [] };
+let lastHeard = performance.now();
+function isKyler() {
+  if (!vp || !an) return true;                        // no voiceprint yet: answer anyone
+  const now = performance.now(), from = Math.max(lastHeard, now - 9000);
+  const pr = printOf(frames.filter(f => f.t >= from)) || printOf(frames.filter(f => f.t >= now - 4000));
+  lastHeard = now;
+  if (!pr) return true;                               // too short to judge (like "mute"): let it through
+  const d = vdist(pr, vp, vp.scale); window.__lastVid = d;
+  return d <= vp.thr;
+}
+const RELEARN = /\b(learn|relearn|re-?learn) my voice\b|\bvoice (id|setup) again\b/i, FORGET = /\bforget my voice\b/i;
+function heard(t) {
+  if (!isKyler()) { hint("Not your voice, ignored"); setTimeout(() => hint(""), 2200); return; }
+  if (RELEARN.test(t)) { enroll(); return; }
+  if (FORGET.test(t)) { vp = null; try { localStorage.removeItem(VID_KEY); } catch {} const x = "Done. I'll answer anyone until you set up your voice again."; const r = ++runId; speakPiece(x, () => {}, r).then(() => { speaking = false; }); return; }
+  answer(t);
+}
+window.__vid = { startEar, printNow: (ms) => printOf(frames.filter(f => f.t >= performance.now() - ms)), vdist, get vp() { return vp; }, set vp(v) { vp = v; }, enroll, isKyler, frames: () => frames };
+
 window.__ask = answer;   // used by tests
 setPalette("nova");
-setTimeout(() => { const t = greeting() + ". All systems are online. What can I help you with, sir?"; speakPiece(t, (i) => caption(t, i), runId).then(() => { speaking = false; setState("Listening"); listen(); }); }, 600);
+setTimeout(() => { const t = greeting() + ". All systems are online. What can I help you with, sir?"; speakPiece(t, (i) => caption(t, i), runId).then(async () => { speaking = false; setState("Listening");
+  if (!vp && !new URLSearchParams(location.search).has("novid")) await enroll(); else startEar(); listen(); }); }, 600);
 // browsers only allow the mic / voice after a first touch: any tap also starts listening
-addEventListener("pointerdown", () => { if (micBlocked) { micBlocked = false; hint(""); } listen(); }, { once: false, passive: true });
+addEventListener("pointerdown", () => { if (actx && actx.state === "suspended") actx.resume(); if (micBlocked) { micBlocked = false; hint(""); } listen(); }, { once: false, passive: true });
 }
 </script>
