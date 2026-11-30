@@ -10,7 +10,9 @@ Endpoints
   GET  /improvements           lessons learned and improvement ideas           [token]
   POST /improvements/review    run the self-review now                         [token]
   POST /sms                    Twilio webhook for texts from Kyler's phone     [Twilio signature]
-  /mcp/<ULTRON_TOKEN>/         the iCloud bridge for the Claude app (MCP)
+  /mcp/                        the iCloud bridge for the Claude app (MCP)       [OAuth sign-in]
+  /mcp/<ULTRON_TOKEN>/         same bridge, key in the link (for other tools)
+  /authorize /token /register  OAuth sign-in for the Claude app connector
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from pydantic import BaseModel
 
 from .agent import Brain
 from .bridge import create_bridge
+from .oauth import OAuth, RequireBearer, build_router
 from .config import Settings, load_settings
 from .services import Ultron
 from .store import Store
@@ -91,12 +94,13 @@ class AddMcpSlash:
     refuses, so the connector must work with or without the trailing slash.
     """
 
-    def __init__(self, app, prefix: str) -> None:
-        self.app, self.prefix = app, prefix
+    def __init__(self, app, prefixes: tuple[str, ...]) -> None:
+        self.app, self.prefixes = app, prefixes
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and scope["path"] == self.prefix:
-            scope = dict(scope, path=self.prefix + "/", raw_path=(self.prefix + "/").encode())
+        if scope["type"] == "http" and scope["path"] in self.prefixes:
+            path = scope["path"] + "/"
+            scope = dict(scope, path=path, raw_path=path.encode())
         await self.app(scope, receive, send)
 
 
@@ -199,8 +203,11 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
         reply = await asyncio.to_thread(handle_owner_text, brain, str(form.get("Body", "")))
         return sms_reply(reply)
 
-    app.mount(f"/mcp/{settings.token}", mcp_app)
-    app.add_middleware(AddMcpSlash, prefix=f"/mcp/{settings.token}")
+    oauth = OAuth(svc.store, settings.token, settings.public_base_url)
+    app.include_router(build_router(oauth))
+    app.mount(f"/mcp/{settings.token}", mcp_app)  # old style: key in the link
+    app.mount("/mcp", RequireBearer(mcp_app, oauth))  # Claude app connector, signs in with OAuth
+    app.add_middleware(AddMcpSlash, prefixes=(f"/mcp/{settings.token}", "/mcp"))
     return app
 
 
