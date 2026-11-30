@@ -388,11 +388,11 @@ vec3 loopPoint(vec4 L, float s, float u, out vec3 dir, out float shiver){
   p = vec3(p.x, p.y * cos(ax) - p.z * sin(ax), p.y * sin(ax) + p.z * cos(ax));
   p = vec3(p.x * cos(ay) + p.z * sin(ay), p.y, -p.x * sin(ay) + p.z * cos(ay));
   dir = p; float fly; shiver = hit(p, s, fly);
-  float r = RAD * L.w * uBreath * (1. + (0.05 + shiver * 0.22 + uTalk * 0.04) * wob(u * 2., uTime * 0.45, s));
+  float r = RAD * L.w * uBreath * (1. + shiver * 0.32 + (0.05 + shiver * 0.45 + uTalk * 0.06) * wob(u * 2., uTime * (0.45 + shiver * 1.5), s));
   return p * r;
 }
 vec3 heat(float k){ return mix(mix(uHot, uMid, smoothstep(0.0, 0.55, k)), uEdge, smoothstep(0.55, 1.0, k)); }
-float facing(vec3 p){ return 0.18 + 0.82 * smoothstep(-RAD, RAD * 0.6, (modelMatrix * vec4(p, 1.)).z); }  // back of the ball fades into the fog
+float facing(vec3 p){ return 0.03 + 0.97 * smoothstep(-RAD, RAD * 0.6, (modelMatrix * vec4(p, 1.)).z); }  // back of the ball fades into the fog
 `;
 
 const burstScene = new THREE.Scene();
@@ -403,28 +403,37 @@ const additive = (vs, fs) => new THREE.ShaderMaterial({ uniforms, transparent: t
 
 // fog: a soft, glowing body inside the ball so it isn't see-through
 {
-  const N = 1500, a = { aDir: [], aR: [], aSeed: [] };
+  const N = 2600, a = { aDir: [], aR: [], aSeed: [] };
   for (let i = 0; i < N; i++) { const u = rnd(-1, 1), th = rnd(0, 6.283), s = Math.sqrt(1 - u * u);
     a.aDir.push(s * Math.cos(th), s * Math.sin(th), u); a.aR.push(Math.pow(Math.random(), 0.45) * 0.95); a.aSeed.push(rnd(0, 50)); }
   const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 3), 3));
   g.setAttribute("aDir", new THREE.Float32BufferAttribute(a.aDir, 3)); g.setAttribute("aR", new THREE.Float32BufferAttribute(a.aR, 1)); g.setAttribute("aSeed", new THREE.Float32BufferAttribute(a.aSeed, 1));
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 10);
   // a dark inner body first, so threads behind it are hidden rather than shining through
-  const body = new THREE.Mesh(new THREE.SphereGeometry(2.05, 48, 32), new THREE.MeshBasicMaterial({ color: 0x05060c, transparent: true, opacity: 0.55, depthWrite: false }));
+  const body = new THREE.Mesh(new THREE.SphereGeometry(1.95, 48, 32), new THREE.MeshBasicMaterial({ color: 0x070914, transparent: true, opacity: 0.92, depthWrite: false }));
   body.renderOrder = 1; burst.add(body);
-  const fog = new THREE.Points(g, additive(`
+  const FOG_VS = `
     attribute vec3 aDir; attribute float aR, aSeed; varying vec3 vCol; varying float vA;
     void main(){
       vec3 drift = vec3(sin(uTime * .05 + aSeed), sin(uTime * .04 + aSeed * 1.7), sin(uTime * .045 + aSeed * 2.3)) * .12;
       float fly; float sh = hit(aDir, aSeed, fly);
-      vec3 p = normalize(aDir + drift) * aR * RAD * uBreath * (1. + sh * .12);
+      vec3 p = normalize(aDir + drift) * aR * RAD * uBreath * (1. + sh * .3);
       vCol = heat(aR * .8);
-      vA = (.034 + sh * .035 + uTalk * .01) * facing(p) * (.7 + .3 * sin(uTime * (.15 + fract(aSeed) * .3) + aSeed));
+      vA = A_BASE * (1. + sh * .8 + uTalk * .2) * mix(.35, 1., facing(p)) * (.75 + .25 * sin(uTime * (.15 + fract(aSeed) * .3) + aSeed));
       vec4 mv = modelViewMatrix * vec4(p, 1.);
-      gl_PointSize = (70. + 90. * fract(aSeed * 3.7)) * (10. / -mv.z);
+      gl_PointSize = (80. + 110. * fract(aSeed * 3.7)) * (10. / -mv.z);
       gl_Position = projectionMatrix * mv;
-    }`, `varying vec3 vCol; varying float vA; void main(){ float d = length(gl_PointCoord - .5) * 2.; float a = exp(-d * d * 3.) * max(1. - d, 0.); gl_FragColor = vec4(vCol * vA * a, 1.); }`));
+    }`;
+  const FOG_FS = `uniform vec3 uEdge; varying vec3 vCol; varying float vA; void main(){ float d = length(gl_PointCoord - .5) * 2.; float a = exp(-d * d * 3.) * max(1. - d, 0.); FOG_OUT }`;
+  // dense, coloured fog you can't see through (normal blending covers what's behind it)
+  const dense = new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false,
+    vertexShader: CORE + FOG_VS.replace("A_BASE", ".16"), fragmentShader: FOG_FS.replace("FOG_OUT", "gl_FragColor = vec4(mix(vCol, uEdge, .35) * .26, vA * a);") });
+  const fog = new THREE.Points(g, dense);
   fog.renderOrder = 2; burst.add(fog);
+  // plus a glow layer on top so the fog shines from inside
+  const glowFog = new THREE.Points(g, additive(FOG_VS.replace("A_BASE", ".012"), FOG_FS.replace("FOG_OUT", "gl_FragColor = vec4(vCol * vA * a, 1.);")));
+  glowFog.renderOrder = 2; burst.add(glowFog);
+
 }
 // threads
 {
@@ -437,7 +446,7 @@ const additive = (vs, fs) => new THREE.ShaderMaterial({ uniforms, transparent: t
   const m = new THREE.LineSegments(g, additive(`
     attribute vec4 aLoop; attribute float aSeed, aU; varying vec3 vCol; varying float vA;
     void main(){ vec3 d; float sh; vec3 p = loopPoint(aLoop, aSeed, aU, d, sh);
-      vCol = heat(aLoop.w * .85); vA = (.16 + sh * .35 + uTalk * .06) * facing(p);
+      vCol = heat(aLoop.w * .85); vA = (.22 + sh * .5 + uTalk * .08) * facing(p);
       gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.); }`,
     `varying vec3 vCol; varying float vA; void main(){ gl_FragColor = vec4(vCol * vA, 1.); }`));
   m.renderOrder = 3; burst.add(m);
@@ -457,9 +466,9 @@ const additive = (vs, fs) => new THREE.ShaderMaterial({ uniforms, transparent: t
       float u = aU + uTime * aSpeed * (1. + uTalk * 1.5);
       vec3 d; float sh; vec3 p = loopPoint(aLoop, aLS, u, d, sh);
       float fly; hit(d, aSeed, fly);
-      p += d * fly * .55;
+      p += d * fly * 1.1;
       float k = clamp(length(p) / (RAD * 1.25), 0., 1.);
-      vCol = heat(k); vA = (.55 + .45 * fly) * facing(p);
+      vCol = heat(k); vA = (.75 + .5 * fly) * facing(p);
       vec4 mv = modelViewMatrix * vec4(p, 1.);
       gl_PointSize = (2.8 + 2.2 * fract(aSeed * 5.3) + fly * 2.) * (10. / -mv.z);
       gl_Position = projectionMatrix * mv; }`,
@@ -468,7 +477,7 @@ const additive = (vs, fs) => new THREE.ShaderMaterial({ uniforms, transparent: t
 }
 // a warm heart deep in the fog
 const burstGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: radialTexture([[0, 1], [0.15, 0.7], [0.4, 0.15], [1, 0]]), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-burstGlow.material.opacity = 0.45; burstGlow.renderOrder = 5; burst.add(burstGlow);
+burstGlow.material.opacity = 0.3; burstGlow.renderOrder = 5; burst.add(burstGlow);
 
 // ---- how it reacts: every word is its own small event ----
 let slot = 0, lastPulse = 0;
@@ -480,6 +489,7 @@ function wordPulse(strength = 1) {
   const emphasis = Math.random() < 0.18 ? rnd(1.1, 1.5) : rnd(0.35, 0.9);
   uniforms.uBurstAmp.value[slot] = Math.min(1.6, strength * emphasis * (now - lastPulse < 0.12 ? 0.6 : 1));
   slot = (slot + 1) % SLOTS; lastPulse = now;
+  drag.vy += rnd(-0.006, 0.006) * strength; drag.vx += rnd(-0.004, 0.004) * strength;   // a small, different nudge each word
 }
 // quiet moments: it breathes unevenly and now and then has a "thought"
 let nextThought = 4;
@@ -567,14 +577,14 @@ function burstFrame(now, dt) {
   idleLife(now);
   uniforms.uTime.value = now; uniforms.uTalk.value = talkLevel;
   // uneven breathing: three slow rhythms that never line up
-  uniforms.uBreath.value = 1 + Math.sin(now * 0.31) * 0.025 + Math.sin(now * 0.53 + 1.7) * 0.015 + Math.sin(now * 0.89 + 4.1) * 0.008;
+  let recent = 0; for (let i = 0; i < SLOTS; i++) { const age = now - uniforms.uBurst.value[i].w; if (age >= 0 && age < 1.5) recent += uniforms.uBurstAmp.value[i] * Math.exp(-age * 3); }
+  uniforms.uBreath.value = 1 + recent * 0.07 + Math.sin(now * 0.31) * 0.025 + Math.sin(now * 0.53 + 1.7) * 0.015 + Math.sin(now * 0.89 + 4.1) * 0.008;
   uniforms.uSpin.value += dt * (0.04 + 0.025 * Math.sin(now * 0.13) + talkLevel * 0.03);
 
   if (!drag.on) { drag.vx *= 0.95; drag.vy *= 0.95; }
   burst.rotation.y += drag.vy + dt * (0.02 + 0.015 * Math.sin(now * 0.07)); burst.rotation.x += drag.vx + Math.sin(now * 0.05) * dt * 0.012;
-  let recent = 0; for (let i = 0; i < SLOTS; i++) { const age = now - uniforms.uBurst.value[i].w; if (age >= 0 && age < 1.5) recent += uniforms.uBurstAmp.value[i] * Math.exp(-age * 3); }
   burstGlow.scale.setScalar(2.2 + recent * 0.9 + Math.sin(now * 0.43) * 0.1);
-  bloom.strength = (innerWidth < 600 ? 0.4 : 0.55) + recent * 0.25; bloom.threshold = 0.55;
+  bloom.strength = (innerWidth < 600 ? 0.3 : 0.4) + recent * 0.2; bloom.threshold = 0.72;
   composer.render();
 }
 
