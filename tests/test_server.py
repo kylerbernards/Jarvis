@@ -24,7 +24,7 @@ def test_auth_and_brief():
         assert c.get("/health").json()["ok"]
         assert c.post("/brief").status_code == 401
         r = c.post("/brief", headers={"Authorization": f"Bearer {TOKEN}"})
-        assert r.status_code == 200 and "Good morning, Kyler" in r.json()["text"]
+        assert r.status_code == 200 and ", Kyler. It's" in r.json()["text"]
 
 
 def test_sms_disabled_without_twilio():

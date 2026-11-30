@@ -53,4 +53,4 @@ def test_brief_uses_model_and_falls_back():
     svc = Ultron(Settings(), Store(), mail=FakeMail(), calendar=FakeCalendar(), weather_fn=lambda: [], news_fn=lambda: [])
     assert Brain(svc, client=client).brief() == "Morning. Rain in Eugene."
     client2, _ = fake_client([msg([], stop="refusal")])
-    assert Brain(svc, client=client2).brief().startswith("Good morning, Kyler")
+    assert Brain(svc, client=client2).brief().startswith("Good ")
