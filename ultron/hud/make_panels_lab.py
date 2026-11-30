@@ -25,6 +25,11 @@ CSS = r"""
     clip-path: polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px);
     box-shadow: inset 0 0 40px rgba(127, 214, 255, .06); transition: border-color .4s, opacity .4s; }
   .pw.past .pn { opacity: .6; border-color: rgba(127, 214, 255, .16); }
+  /* the panel Ultron is talking about right now is the biggest; earlier ones shrink back */
+  .stack .pw { scale: 1.1; transition: scale .6s cubic-bezier(.2,.8,.2,1); }
+  .stack.left .pw { transform-origin: left center; } .stack.right .pw { transform-origin: right center; }
+  .stack .pw.past { scale: .74; }
+  .left .pw.past { translate: 0 0; } 
   .pn::before { content: ""; position: absolute; left: 16px; top: 0; height: 2px; width: 0; background: var(--acc); box-shadow: 0 0 10px var(--acc); animation: line 0.9s .3s ease forwards; }
   .pn::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(0deg, rgba(255,255,255,.025) 0 1px, transparent 1px 3px); }
   @keyframes line { to { width: 38%; } }
