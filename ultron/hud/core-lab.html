@@ -198,7 +198,7 @@ composer.addPass(new OutputPass());
 const seeThrough = new ShaderPass({
   uniforms: { tDiffuse: { value: null }, uSolid: { value: 0 } },
   vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
-  fragmentShader: "uniform sampler2D tDiffuse; uniform float uSolid; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); float a = clamp((max(max(c.r, c.g), c.b) - .07) * 2.2, 0., 1.); gl_FragColor = vec4(min(c.rgb, vec3(1.)), mix(a, 1., uSolid)); }"
+  fragmentShader: "uniform sampler2D tDiffuse; uniform float uSolid; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); float a = clamp((max(max(c.r, c.g), c.b) - .04) * 2.4, 0., 1.); gl_FragColor = vec4(min(c.rgb, vec3(1.)), mix(a, 1., uSolid)); }"
 });
 composer.addPass(seeThrough);
 
@@ -743,7 +743,7 @@ function frame(nowMs) {
   const pulse = onlineAt ? 1 + Math.sin(now * 1.6) * 0.06 : 0.85 + Math.sin(now * 9) * 0.08 + Math.random() * 0.06;
   const lit = Math.floor(progress * segN + 0.0001);
   segs.forEach((s, i) => { s.lit += ((i < lit || onlineAt ? 1 : 0) - s.lit) * 0.15;
-    s.edgeMat.userData.k = 0.12 + s.lit * 0.75; if (s.labelMat) s.labelMat.userData.k = 0.15 + s.lit * 0.9; });
+    s.edgeMat.userData.k = 1.1 + s.lit * 0.9; if (s.labelMat) s.labelMat.userData.k = 1.1 + s.lit * 0.9;   /* Kyler: outer ring clearly visible */ });
   for (const m of glow) m.color.copy(col).multiplyScalar(m.userData.k * pulse);
   heart.material.color.copy(col).lerp(white, 0.5 + flash * 0.5);
   heart.scale.setScalar(1 + Math.sin(now * (onlineAt ? 2 : 7)) * 0.04 + flash * 0.25);
