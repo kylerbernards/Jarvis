@@ -1,0 +1,79 @@
+"""Settings, read from environment variables (or a .env file next to the code)."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+def _load_dotenv(path: Path) -> None:
+    """Minimal .env loader: KEY=VALUE lines, # comments. Real env vars win."""
+    if not path.exists():
+        return
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+@dataclass
+class Settings:
+    anthropic_api_key: str = ""
+    model: str = "claude-opus-5-5"
+    icloud_username: str = ""
+    icloud_app_password: str = ""
+    token: str = ""
+    city: str = "Eugene, OR"
+    lat: float = 44.0521
+    lon: float = -123.0868
+    timezone: str = "America/Los_Angeles"
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_from_number: str = ""
+    owner_phone: str = ""
+    public_base_url: str = ""
+    data_dir: Path = field(default_factory=lambda: Path("./data"))
+
+    @property
+    def icloud_configured(self) -> bool:
+        return bool(self.icloud_username and self.icloud_app_password)
+
+    @property
+    def sms_configured(self) -> bool:
+        return bool(
+            self.twilio_account_sid
+            and self.twilio_auth_token
+            and self.twilio_from_number
+            and self.owner_phone
+        )
+
+    @property
+    def db_path(self) -> Path:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        return self.data_dir / "ultron.db"
+
+
+def load_settings(env_file: str | os.PathLike | None = ".env") -> Settings:
+    if env_file:
+        _load_dotenv(Path(env_file))
+    e = os.environ.get
+    return Settings(
+        anthropic_api_key=e("ANTHROPIC_API_KEY", ""),
+        model=e("ULTRON_MODEL", "claude-opus-5-5"),
+        icloud_username=e("ICLOUD_USERNAME", ""),
+        icloud_app_password=e("ICLOUD_APP_PASSWORD", ""),
+        token=e("ULTRON_TOKEN", ""),
+        city=e("ULTRON_CITY", "Eugene, OR"),
+        lat=float(e("ULTRON_LAT", "44.0521")),
+        lon=float(e("ULTRON_LON", "-123.0868")),
+        timezone=e("ULTRON_TIMEZONE", "America/Los_Angeles"),
+        twilio_account_sid=e("TWILIO_ACCOUNT_SID", ""),
+        twilio_auth_token=e("TWILIO_AUTH_TOKEN", ""),
+        twilio_from_number=e("TWILIO_FROM_NUMBER", ""),
+        owner_phone=e("OWNER_PHONE", ""),
+        public_base_url=e("PUBLIC_BASE_URL", "").rstrip("/"),
+        data_dir=Path(e("ULTRON_DATA_DIR", "./data")),
+    )
