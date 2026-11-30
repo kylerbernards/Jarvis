@@ -6,7 +6,8 @@ Claude app then gets an access token and never sees the key itself.
 
 Supports: protected-resource and authorization-server metadata, dynamic client
 registration, authorization code with PKCE (S256), and refresh tokens.
-Tokens are stored hashed in Ultron's database so they survive restarts.
+Tokens and app registrations are signed with the Ultron key, so they keep
+working across restarts and redeploys. Changing ULTRON_TOKEN signs everyone out.
 """
 
 from __future__ import annotations
@@ -54,6 +55,28 @@ class OAuth:
             return None
         return data
 
+    # signed values: survive restarts and redeploys even if the database is reset.
+    # Changing ULTRON_TOKEN invalidates all of them.
+    def sign(self, kind: str, data: dict) -> str:
+        body = base64.urlsafe_b64encode(json.dumps(data, separators=(",", ":")).encode()).rstrip(b"=").decode()
+        mac = hmac.new(f"{kind}:{self.owner_key}".encode(), body.encode(), hashlib.sha256).digest()
+        return body + "." + base64.urlsafe_b64encode(mac).rstrip(b"=").decode()
+
+    def verify(self, kind: str, value: str) -> dict | None:
+        body, _, sig = (value or "").partition(".")
+        if not body or not sig:
+            return None
+        mac = hmac.new(f"{kind}:{self.owner_key}".encode(), body.encode(), hashlib.sha256).digest()
+        if not hmac.compare_digest(base64.urlsafe_b64encode(mac).rstrip(b"=").decode(), sig):
+            return None
+        try:
+            data = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        except Exception:
+            return None
+        if data.get("exp", 0) < time.time():
+            return None
+        return data
+
     def base(self, request: Request) -> str:
         base = self.public_base_url or str(request.base_url)
         if "://" not in base:
@@ -62,15 +85,14 @@ class OAuth:
 
     # tokens ----------------------------------------------------------------
     def issue_tokens(self, client_id: str) -> dict:
-        access, refresh = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         now = time.time()
-        self._put("access", access, {"client_id": client_id, "exp": now + ACCESS_TTL})
-        self._put("refresh", refresh, {"client_id": client_id, "exp": now + REFRESH_TTL})
+        access = self.sign("access", {"c": client_id[:64], "exp": now + ACCESS_TTL, "n": secrets.token_hex(4)})
+        refresh = self.sign("refresh", {"c": client_id, "exp": now + REFRESH_TTL, "n": secrets.token_hex(8)})
         return {"access_token": access, "token_type": "Bearer", "expires_in": ACCESS_TTL,
                 "refresh_token": refresh}
 
     def valid_access_token(self, token: str) -> bool:
-        return bool(token) and self._take("access", token) is not None
+        return self.verify("access", token) is not None
 
     def challenge_header(self, request: Request) -> str:
         return f'Bearer resource_metadata="{self.base(request)}/.well-known/oauth-protected-resource"'
@@ -116,11 +138,8 @@ def build_router(oauth: OAuth) -> APIRouter:
         uris = [u for u in body.get("redirect_uris", []) if isinstance(u, str)]
         if not uris or not all(urlparse(u).scheme in {"https", "http"} for u in uris):
             return JSONResponse({"error": "invalid_redirect_uri"}, status_code=400)
-        client_id = secrets.token_urlsafe(16)
-        info = {"client_id": client_id, "redirect_uris": uris,
-                "client_name": str(body.get("client_name", ""))[:100], "exp": time.time() + 10 * 365 * 24 * 3600}
-        oauth._put("client", client_id, info)
-        oauth.store.audit("oauth", "client_registered", info["client_name"])
+        client_id = oauth.sign("client", {"r": uris, "exp": time.time() + 10 * 365 * 24 * 3600})
+        oauth.store.audit("oauth", "client_registered", str(body.get("client_name", ""))[:100])
         return JSONResponse({
             "client_id": client_id, "redirect_uris": uris, "client_id_issued_at": int(time.time()),
             "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
@@ -128,8 +147,8 @@ def build_router(oauth: OAuth) -> APIRouter:
         }, status_code=201)
 
     def _check_client(client_id: str, redirect_uri: str) -> dict:
-        client = oauth._take("client", client_id)
-        if not client or redirect_uri not in client["redirect_uris"]:
+        client = oauth.verify("client", client_id)
+        if not client or redirect_uri not in client["r"]:
             raise HTTPException(status_code=400, detail="Unknown app or redirect address")
         return client
 
@@ -197,10 +216,10 @@ button{{margin-top:14px;width:100%;padding:10px;border:0;border-radius:8px;backg
                 return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=headers)
             return JSONResponse(oauth.issue_tokens(client_id), headers=headers)
         if grant == "refresh_token":
-            data = oauth._take("refresh", str(form.get("refresh_token", "")), consume=True)
-            if not data or (client_id and data["client_id"] != client_id):
+            data = oauth.verify("refresh", str(form.get("refresh_token", "")))
+            if not data or (client_id and data["c"] != client_id):
                 return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=headers)
-            return JSONResponse(oauth.issue_tokens(data["client_id"]), headers=headers)
+            return JSONResponse(oauth.issue_tokens(data["c"]), headers=headers)
         return JSONResponse({"error": "unsupported_grant_type"}, status_code=400, headers=headers)
 
     return r
