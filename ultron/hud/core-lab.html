@@ -422,7 +422,7 @@ float facing(vec3 p){ return 0.12 + 0.88 * smoothstep(-RAD, RAD * 0.6, (modelMat
 const burstScene = new THREE.Scene();
 const burstCam = new THREE.PerspectiveCamera(40, 1, 0.1, 200);
 const burst = new THREE.Group(); burstScene.add(burst);
-const LOOPS = Array.from({ length: 48 }, () => [rnd(0, 6.28), rnd(0, 6.28), rnd(0, 6.28), rnd(0.72, 1.04)]);
+const LOOPS = Array.from({ length: 48 }, () => [rnd(0, 6.28), rnd(0, 6.28), rnd(0, 6.28), rnd(0.8, 0.95)]);
 const additive = (vs, fs) => new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, vertexShader: CORE + vs, fragmentShader: fs });
 
 // fog: a soft, glowing body inside the ball so it isn't see-through
@@ -445,7 +445,7 @@ const additive = (vs, fs) => new THREE.ShaderMaterial({ uniforms, transparent: t
       vec3 drift = vec3(snoise(swirl * 1.2 + vec3(uTime * .06, aSeed, 0.)), snoise(swirl * 1.2 + vec3(aSeed, uTime * .05, 1.)), snoise(swirl * 1.2 + vec3(2., aSeed, uTime * .045))) * .3;
       vec3 fd = normalize(swirl + drift);
       // stay inside the threads: never past the innermost strands in this direction
-      float inner = RAD * .68 * uBreath;
+      float inner = RAD * .84 * uBreath;
       float want = aR * RAD * uBreath * (1. + .1 * sin(uTime * (.2 + fract(aSeed * 2.9) * .25) + aSeed));
       float x = want / inner, soft = x < .75 ? x : .75 + (x - .75) / (1. + (x - .75) * 4.);   // free inside, eases off just before the strands
       vec3 p = body(fd * inner * soft);
