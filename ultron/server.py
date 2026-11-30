@@ -1,0 +1,151 @@
+"""Ultron's always-on server.
+
+Endpoints
+  GET  /health                 liveness check
+  POST /brief                  startup brief (used by the clap launcher)      [token]
+  POST /chat                   talk to Ultron                                  [token]
+  POST /approvals/{id}/approve run a queued action                             [token]
+  POST /approvals/{id}/deny    cancel a queued action                          [token]
+  POST /sms                    Twilio webhook for texts from Kyler's phone     [Twilio signature]
+  /mcp/<ULTRON_TOKEN>/         the iCloud bridge for the Claude app (MCP)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hmac
+import re
+from xml.sax.saxutils import escape
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from pydantic import BaseModel
+
+from .agent import Brain
+from .bridge import create_bridge
+from .config import Settings, load_settings
+from .services import Ultron
+from .store import Store
+from . import watchers
+
+WATCH_INTERVAL_SECONDS = 600
+APPROVE_RE = re.compile(r"^\s*(yes|y|approve|ok)\s*#?(\d{4})\s*$", re.I)
+DENY_RE = re.compile(r"^\s*(no|n|deny|cancel)\s*#?(\d{4})\s*$", re.I)
+
+
+class ChatIn(BaseModel):
+    text: str
+    channel: str = "app"
+
+
+def sms_reply(text: str) -> Response:
+    body = f'<?xml version="1.0" encoding="UTF-8"?><Response><Message>{escape(text)}</Message></Response>'
+    return Response(content=body, media_type="application/xml")
+
+
+def handle_owner_text(brain: Brain, text: str) -> str:
+    """What Ultron does with a text from Kyler. Approvals never go through the model."""
+    if m := APPROVE_RE.match(text):
+        return brain.svc.execute_approval(m.group(2))
+    if m := DENY_RE.match(text):
+        return brain.svc.deny_approval(m.group(2))
+    if text.strip().lower() in {"brief", "start", "wake up", "good morning"}:
+        return brain.brief()
+    return brain.chat(text, channel="sms")
+
+
+def send_sms(settings: Settings, text: str) -> None:
+    if not settings.sms_configured:
+        return
+    from twilio.rest import Client
+
+    Client(settings.twilio_account_sid, settings.twilio_auth_token).messages.create(
+        to=settings.owner_phone, from_=settings.twilio_from_number, body=text[:1500]
+    )
+
+
+def create_app(settings: Settings | None = None, svc: Ultron | None = None, brain: Brain | None = None) -> FastAPI:
+    settings = settings or load_settings()
+    if not settings.token or len(settings.token) < 24:
+        raise RuntimeError("Set ULTRON_TOKEN to a long random string (24+ characters).")
+    svc = svc or Ultron(settings, Store(settings.db_path))
+    brain = brain or Brain(svc)
+    bridge = create_bridge(svc, brain)
+    mcp_app = bridge.streamable_http_app(streamable_http_path="/", stateless_http=True, host="0.0.0.0")
+
+    async def watch_loop() -> None:
+        while True:
+            await asyncio.sleep(WATCH_INTERVAL_SECONDS)
+            alerts = await asyncio.to_thread(watchers.run_all, brain)
+            for alert in alerts:
+                await asyncio.to_thread(send_sms, settings, alert)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI):
+        task = asyncio.create_task(watch_loop()) if settings.sms_configured else None
+        async with bridge.session_manager.run():
+            yield
+        if task:
+            task.cancel()
+
+    app = FastAPI(title="Ultron", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.svc, app.state.brain = svc, brain
+
+    def require_token(authorization: str = Header(default="")) -> None:
+        supplied = authorization.removeprefix("Bearer ").strip()
+        if not hmac.compare_digest(supplied, settings.token):
+            raise HTTPException(status_code=401, detail="Bad token")
+
+    @app.get("/health")
+    def health() -> dict:
+        return {"ok": True, "icloud": settings.icloud_configured, "brain": bool(brain.client), "sms": settings.sms_configured}
+
+    @app.post("/brief", dependencies=[Depends(require_token)])
+    def brief() -> dict:
+        return {"text": brain.brief()}
+
+    @app.post("/chat", dependencies=[Depends(require_token)])
+    def chat(body: ChatIn) -> dict:
+        return {"text": brain.chat(body.text, body.channel)}
+
+    @app.post("/approvals/{approval_id}/approve", dependencies=[Depends(require_token)])
+    def approve(approval_id: str) -> dict:
+        return {"text": svc.execute_approval(approval_id)}
+
+    @app.post("/approvals/{approval_id}/deny", dependencies=[Depends(require_token)])
+    def deny(approval_id: str) -> dict:
+        return {"text": svc.deny_approval(approval_id)}
+
+    @app.post("/sms")
+    async def sms(request: Request) -> Response:
+        if not settings.sms_configured:
+            raise HTTPException(status_code=404)
+        form = dict(await request.form())
+        from twilio.request_validator import RequestValidator
+
+        url = f"{settings.public_base_url}/sms" if settings.public_base_url else str(request.url)
+        valid = RequestValidator(settings.twilio_auth_token).validate(
+            url, form, request.headers.get("X-Twilio-Signature", "")
+        )
+        if not valid:
+            raise HTTPException(status_code=403)
+        if form.get("From") != settings.owner_phone:
+            svc.store.audit("stranger", "sms_ignored", str(form.get("From")))
+            return Response(status_code=204)
+        reply = await asyncio.to_thread(handle_owner_text, brain, str(form.get("Body", "")))
+        return sms_reply(reply)
+
+    app.mount(f"/mcp/{settings.token}", mcp_app)
+    return app
+
+
+def main() -> None:
+    import os
+
+    import uvicorn
+
+    uvicorn.run(create_app(), host="0.0.0.0", port=int(os.environ.get("PORT", "8000")))
+
+
+if __name__ == "__main__":
+    main()

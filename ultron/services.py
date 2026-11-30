@@ -1,0 +1,246 @@
+"""Everything Ultron can do, in one place, with the approval rules built in.
+
+Low-risk actions run immediately. Anything that sends, deletes or spends is
+queued as an approval and only runs after Kyler says yes (see execute_approval).
+Both the always-on agent and the Claude-app connector use this class, so the
+rules are the same everywhere.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from typing import Any, Callable
+from zoneinfo import ZoneInfo
+
+from . import info
+from .config import Settings
+from .icloud.calendar import ICloudCalendar, due_today
+from .icloud.mail import ICloudMail
+from .store import Store
+
+# Actions that always need Kyler's yes first.
+RISKY_ACTIONS = {"send_email", "trash_email", "delete_event", "delete_reminder"}
+
+
+class NotConfigured(RuntimeError):
+    pass
+
+
+def parse_when(text: str, tz: ZoneInfo) -> datetime:
+    """Parse an ISO-8601 date or datetime ('2026-12-01T15:00' or '2026-12-01')."""
+    text = text.strip()
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise ValueError(f"Use ISO format like 2026-12-01T15:00, got {text!r}") from exc
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=tz)
+    return dt
+
+
+class Ultron:
+    def __init__(
+        self,
+        settings: Settings,
+        store: Store,
+        mail: ICloudMail | None = None,
+        calendar: ICloudCalendar | None = None,
+        weather_fn: Callable[[], list[dict]] | None = None,
+        news_fn: Callable[[], list[dict]] | None = None,
+    ):
+        self.settings = settings
+        self.store = store
+        self.tz = ZoneInfo(settings.timezone)
+        if mail is None and settings.icloud_configured:
+            mail = ICloudMail(settings.icloud_username, settings.icloud_app_password)
+        if calendar is None and settings.icloud_configured:
+            calendar = ICloudCalendar(settings.icloud_username, settings.icloud_app_password, settings.timezone)
+        self._mail = mail
+        self._calendar = calendar
+        self._weather_fn = weather_fn or (lambda: info.weather(settings.lat, settings.lon))
+        self._news_fn = news_fn or (lambda: info.headlines(5))
+
+    @property
+    def mail(self) -> ICloudMail:
+        if not self._mail:
+            raise NotConfigured("iCloud isn't connected yet: set ICLOUD_USERNAME and ICLOUD_APP_PASSWORD.")
+        return self._mail
+
+    @property
+    def calendar(self) -> ICloudCalendar:
+        if not self._calendar:
+            raise NotConfigured("iCloud isn't connected yet: set ICLOUD_USERNAME and ICLOUD_APP_PASSWORD.")
+        return self._calendar
+
+    def now(self) -> datetime:
+        return datetime.now(self.tz)
+
+    # ---- mail ------------------------------------------------------------------
+
+    def list_email(self, unread_only: bool = True, limit: int = 10, folder: str = "INBOX") -> list[dict]:
+        return self.mail.list_messages(folder, unread_only, min(limit, 50))
+
+    def search_email(self, query: str, limit: int = 10, folder: str = "INBOX") -> list[dict]:
+        return self.mail.search(query, folder, min(limit, 50))
+
+    def read_email(self, uid: str, folder: str = "INBOX") -> dict:
+        return self.mail.read_message(uid, folder)
+
+    def mark_email_read(self, uid: str, folder: str = "INBOX") -> str:
+        self.mail.mark_read(uid, folder)
+        self.store.audit("ultron", "mark_read", f"{folder}/{uid}")
+        return "Marked read."
+
+    def file_email(self, uid: str, destination: str, folder: str = "INBOX") -> str:
+        self.mail.move_message(uid, destination, folder)
+        self.store.audit("ultron", "file_email", f"{folder}/{uid} -> {destination}")
+        return f"Moved to {destination}."
+
+    def draft_email(self, to: str, subject: str, body: str, cc: str = "") -> str:
+        self.mail.save_draft(to, subject, body, cc)
+        self.store.audit("ultron", "draft_email", f"to {to}: {subject}")
+        return "Draft saved in your iCloud Drafts folder."
+
+    def send_email(self, to: str, subject: str, body: str, cc: str = "") -> str:
+        summary = f"Send email to {to}{' (cc ' + cc + ')' if cc else ''}: \"{subject}\""
+        return self._ask("send_email", {"to": to, "subject": subject, "body": body, "cc": cc}, summary)
+
+    def trash_email(self, uid: str, folder: str = "INBOX") -> str:
+        msg = self.mail.read_message(uid, folder)
+        summary = f"Delete email from {msg['from']}: \"{msg['subject']}\""
+        return self._ask("trash_email", {"uid": uid, "folder": folder}, summary)
+
+    # ---- calendar & reminders -------------------------------------------------
+
+    def list_events(self, start: str = "", days: int = 1) -> list[dict]:
+        begin = parse_when(start, self.tz) if start else datetime.combine(self.now().date(), datetime.min.time(), self.tz)
+        return self.calendar.events(begin, begin + timedelta(days=max(1, min(days, 31))))
+
+    def add_event(self, title: str, start: str, end: str, notes: str = "", location: str = "", calendar: str = "") -> str:
+        uid = self.calendar.add_event(
+            title, parse_when(start, self.tz), parse_when(end, self.tz), notes, location, calendar or None, tentative=True
+        )
+        self.store.audit("ultron", "add_event", f"{title} {start}-{end}")
+        return f"Added tentative event '{title}' (id {uid})."
+
+    def delete_event(self, uid: str, title: str = "") -> str:
+        return self._ask("delete_event", {"uid": uid}, f"Delete calendar event {title or uid}")
+
+    def list_reminders(self, include_completed: bool = False) -> list[dict]:
+        return self.calendar.reminders(include_completed)
+
+    def add_reminder(self, title: str, due: str = "", notes: str = "", list_name: str = "") -> str:
+        uid = self.calendar.add_reminder(title, parse_when(due, self.tz) if due else None, notes, list_name or None)
+        self.store.audit("ultron", "add_reminder", f"{title} due {due or 'none'}")
+        return f"Reminder added: {title} (id {uid})."
+
+    def complete_reminder(self, uid: str) -> str:
+        self.calendar.complete_reminder(uid)
+        self.store.audit("ultron", "complete_reminder", uid)
+        return "Marked done."
+
+    def delete_reminder(self, uid: str, title: str = "") -> str:
+        return self._ask("delete_reminder", {"uid": uid}, f"Delete reminder {title or uid}")
+
+    # ---- memory ------------------------------------------------------------------
+
+    def remember(self, topic: str, fact: str) -> str:
+        fid = self.store.remember(topic, fact)
+        return f"Noted (#{fid})."
+
+    def recall(self, query: str = "") -> list[dict]:
+        return self.store.recall(query)
+
+    # ---- approvals -------------------------------------------------------------
+
+    def _ask(self, action: str, payload: dict[str, Any], summary: str) -> str:
+        approval_id = self.store.request_approval(action, payload, summary)
+        return (
+            f"Not done yet: this needs Kyler's approval. Approval #{approval_id}: {summary}. "
+            f"Kyler approves by replying 'yes {approval_id}' or declines with 'no {approval_id}'."
+        )
+
+    def execute_approval(self, approval_id: str) -> str:
+        """Run an approved action. Called only from code paths where Kyler said yes directly."""
+        row = self.store.get_approval(approval_id)
+        if not row:
+            return f"No approval #{approval_id}."
+        if row["status"] != "pending":
+            return f"Approval #{approval_id} is already {row['status']}."
+        p, action = row["payload"], row["action"]
+        try:
+            if action == "send_email":
+                self.mail.send(p["to"], p["subject"], p["body"], p.get("cc", ""))
+            elif action == "trash_email":
+                self.mail.trash(p["uid"], p.get("folder", "INBOX"))
+            elif action == "delete_event":
+                self.calendar.delete_event(p["uid"])
+            elif action == "delete_reminder":
+                self.calendar.delete_reminder(p["uid"])
+            else:
+                raise ValueError(f"Unknown action {action}")
+        except Exception as exc:  # report, don't crash the server
+            self.store.decide(approval_id, "failed", str(exc))
+            return f"Approval #{approval_id} failed: {exc}"
+        self.store.decide(approval_id, "approved", "done")
+        return f"Done: {row['summary']}."
+
+    def deny_approval(self, approval_id: str) -> str:
+        row = self.store.get_approval(approval_id)
+        if not row or row["status"] != "pending":
+            return f"No pending approval #{approval_id}."
+        self.store.decide(approval_id, "denied")
+        return f"Cancelled: {row['summary']}."
+
+    # ---- morning brief data -------------------------------------------------------
+
+    def brief_data(self, today: date | None = None) -> dict:
+        """Everything the startup brief needs. Each part fails on its own."""
+        today = today or self.now().date()
+        data: dict[str, Any] = {"date": f"{today:%A, %B} {today.day}", "city": self.settings.city, "errors": []}
+
+        def attempt(key: str, fn: Callable[[], Any]) -> None:
+            try:
+                data[key] = fn()
+            except NotConfigured:
+                data[key] = None
+            except Exception as exc:
+                data[key] = None
+                data["errors"].append(f"{key}: {exc}")
+
+        attempt("events", lambda: self.calendar.events_for_day(today))
+        attempt("reminders", lambda: due_today(self.calendar.reminders(), today))
+        attempt("unread_email", lambda: self.mail.list_messages("INBOX", True, 8))
+        attempt("weather", self._weather_fn)
+        attempt("headlines", self._news_fn)
+        data["pending_approvals"] = [
+            {"id": a["id"], "summary": a["summary"]} for a in self.store.pending_approvals()
+        ]
+        return data
+
+
+def format_brief_plain(data: dict) -> str:
+    """A no-AI fallback brief, used when the Claude API isn't set up yet."""
+    lines = [f"Good morning, Kyler. It's {data['date']}."]
+    if data.get("weather"):
+        w = data["weather"][0]
+        lines.append(f"In {data['city']}: {w['temperature']}°{w['unit']}, {w['summary'].lower()}.")
+    events = data.get("events")
+    if events:
+        lines.append(f"You have {len(events)} event{'s' if len(events) != 1 else ''} today:")
+        for e in events[:8]:
+            when = "all day" if e.get("all_day") else e["start"][11:16]
+            lines.append(f"- {when} {e['title']}")
+    elif events == []:
+        lines.append("Your calendar is clear today.")
+    if data.get("reminders"):
+        lines.append("Reminders due: " + "; ".join(r["title"] for r in data["reminders"][:6]) + ".")
+    if data.get("unread_email"):
+        lines.append(f"{len(data['unread_email'])} unread emails, newest from:")
+        for m in data["unread_email"][:5]:
+            lines.append(f"- {m['from'].split('<')[0].strip()}: {m['subject']}")
+    if data.get("headlines"):
+        lines.append("Headlines: " + " / ".join(h["title"] for h in data["headlines"][:3]) + ".")
+    if data.get("pending_approvals"):
+        lines.append(f"{len(data['pending_approvals'])} action(s) await your approval.")
+    return "\n".join(lines)

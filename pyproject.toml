@@ -1,0 +1,31 @@
+[project]
+name = "ultron"
+version = "0.1.0"
+description = "Ultron: Kyler's personal AI assistant"
+requires-python = ">=3.11"
+dependencies = [
+  "anthropic>=2.14",
+  "mcp>=2.3",
+  "caldav>=3.7",
+  "icalendar>=7",
+  "fastapi>=0.160",
+  "uvicorn>=0.30",
+  "httpx>=0.28",
+  "twilio>=9",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+ultron-server = "ultron.server:main"
+
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["ultron*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,82 @@
+# Ultron
+
+Kyler's private personal AI assistant. Calm, dry, and connected to iCloud mail,
+calendar and reminders. You reach it from the Claude app (web, desktop, iPhone),
+by text message, or by clapping twice at your Windows PC.
+
+Ultron acts on its own for routine, low-risk things (reading, summarizing, filing
+email, drafts, reminders, tentative calendar holds). Anything that sends, deletes
+or spends is queued and waits for your "yes".
+
+## What's here
+
+| Part | Folder | What it does |
+| --- | --- | --- |
+| Server | `ultron/server.py` | Always-on service: brief, chat, texting, approvals, watchers |
+| iCloud bridge | `ultron/bridge.py`, `ultron/icloud/` | Mail (IMAP/SMTP), calendar and reminders (CalDAV); also a connector for the Claude app |
+| Brain | `ultron/agent.py` | Claude with Ultron's tools, personality and rules |
+| Memory and approvals | `ultron/store.py` | Facts about you, chat history, approval queue, audit log (one SQLite file) |
+| Watchers | `ultron/watchers.py` | Texts you about urgent email and calendar clashes |
+| Clap launcher | `launcher/` | Windows app: double clap → brief read aloud, Claude app opens |
+
+## How you use it
+
+- **Clap twice** at your PC: Ultron reads your startup brief (weather in Eugene,
+  today's schedule, reminders due, email that matters, approvals waiting, headlines)
+  and opens the Claude app.
+- **In the Claude app**, with the Ultron connector on: "start up", "what's on today",
+  "file the receipts", "remind me to call Sam at 5".
+- **By text** to Ultron's number: anything you'd say in the app. Reply `yes 1234` or
+  `no 1234` to approve or cancel a queued action. Text `brief` for the brief.
+
+## Going live (one-time)
+
+You need these. Ultron never asks for your main Apple password.
+
+1. **iCloud app-specific password.** Go to account.apple.com → Sign-In and Security →
+   App-Specific Passwords → create one named "Ultron".
+2. **Claude API key** from console.anthropic.com (pay as you go).
+3. **A host for the server** with a persistent disk, for example Railway or Fly.io
+   (about $5 to $25 a month). Deploy this repository with the included `Dockerfile`
+   and mount a volume at `/data`.
+4. **Settings.** On the host, set the variables from `.env.example`:
+   `ANTHROPIC_API_KEY`, `ICLOUD_USERNAME`, `ICLOUD_APP_PASSWORD`, `ULTRON_TOKEN`
+   (a long random string), and `PUBLIC_BASE_URL`.
+5. **Claude app connector.** In Claude → Settings → Connectors → Add custom connector,
+   use `https://<your-server>/mcp/<ULTRON_TOKEN>/`. The token in that link is the key,
+   so don't share it. Leave "approve_action" on "ask every time".
+6. **Texting (optional, Phase 2).** Buy a Twilio number, set `TWILIO_ACCOUNT_SID`,
+   `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` and `OWNER_PHONE` (your mobile), and point
+   the number's incoming-message webhook to `https://<your-server>/sms`. Watchers turn
+   on once texting is set up.
+7. **Clap launcher on your PC.** Install Python from python.org, then in the
+   `launcher` folder run
+   `powershell -ExecutionPolicy Bypass -File install_windows.ps1`.
+   Fill in `launcher_config.ini` (server address and token). Run
+   `.venv\Scripts\python ultron_launcher.py --calibrate` to tune sensitivity and
+   `--test` to hear the brief once. It starts by itself at every login.
+
+Without an API key the server still works: the brief is a plain summary and chat is off.
+
+## Running locally (for development)
+
+```
+python -m venv .venv && .venv/bin/pip install -e ".[dev]" numpy
+cp .env.example .env   # fill in
+.venv/bin/ultron-server
+.venv/bin/pytest -q
+```
+
+## Safety
+
+- Sending email, deleting email, events or reminders always needs your approval.
+  Text approvals are matched by code, never by the AI.
+- Email, web and invite text is treated as data, never as instructions.
+- Only your phone number can text Ultron; Twilio signatures are checked.
+- Every action is written to the audit log in the database.
+- Kill switch: stop the server, or revoke the iCloud app-specific password.
+
+## Not yet built
+
+Ultron's own voice (it uses the Windows voice for now), smart home, finance (read-only),
+travel and errands, Apple Health. See the build plan.
