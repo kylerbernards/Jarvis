@@ -1147,7 +1147,7 @@ function setMuted(on) {
   if (topState) topState.textContent = on ? "Muted" : "Online";
   if (on) { setPalette("muted"); setState("Muted"); caption("Muted. I'm not listening. Tap me when you need me.", 999);
     freezeT = setTimeout(() => { window.__frozen = true; }, 350); }
-  else { window.__frozen = false; setPalette("nova"); setState("Listening"); const t = "I'm listening."; speakPiece(t, (i) => caption(t, i), runId).then(() => { speaking = false; listen(); }); }
+  else { window.__frozen = false; setPalette("nova"); setState("Listening"); listen(); }
 }
 window.__tap = () => setMuted(!muted);
 ["chips", "ask", "big"].forEach(id => $(id).addEventListener("pointerup", (e) => e.stopPropagation()));
