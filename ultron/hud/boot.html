@@ -108,7 +108,7 @@
 <section class="ui" id="ui" hidden aria-label="Ultron interface">
   <div class="ui-top"><span id="ui-clock">--:--</span><b>ULTRON</b><span>Online</span></div>
   <div class="stack"><div class="slot"></div><div class="slot"></div><div class="slot"></div></div>
-  <div class="stage" id="core-stage" aria-label="Ultron's core. Drag to turn it, tap to send a ripple.">
+  <div class="stage" id="core-stage" aria-label="Ultron's core. Drag to turn it, tap to nudge it.">
     <svg class="hud-ring" id="hud-ring" viewBox="-100 -100 200 200" aria-hidden="true">
       <circle r="97" class="r1"/><circle r="91" class="r2"/><circle r="64" class="r3"/>
       <g id="hud-ticks"></g>
@@ -330,7 +330,7 @@ const dust = (() => {
 // =====================================================================
 // INTERFACE CORE: a living burst of energy in the middle of the interface.
 // Idle: drifts and breathes. Talking: surges with the voice. Drag to turn it,
-// point at it to pull its rays toward you, tap to send a ripple through it.
+// drag to turn it, tap to nudge it.
 // =====================================================================
 const NOISE = `
 vec3 m289(vec3 x){return x-floor(x*(1./289.))*289.;} vec4 m289(vec4 x){return x-floor(x*(1./289.))*289.;}
@@ -351,129 +351,140 @@ const PALETTES = {
   red:  { hot: "#fff1ea", mid: "#ff2d2d", edge: "#ff1f7a", ring: "#ff4a4a" },
   nova: { hot: "#f2ffff", mid: "#3fd6ff", edge: "#ff2fc4", ring: "#58e1ff" },
 };
-// The cloud is a jumble of puffs. Each puff wanders, breathes and reacts on its own,
-// so the shape is never round and never moves the same way twice.
-const LOBES = 9;
+// THE CORE (Kyler picked mockup 10, "thread swarm"): a ball of glowing threads with lights
+// running along them, wrapped in fog. Every spoken word sends a burst through it, but each
+// burst has its own strength, its own direction and its own set of lights, so no two words
+// look the same. In silence it breathes unevenly and now and then stirs on its own.
 const rnd = (a, b) => a + Math.random() * (b - a);
-const lobes = Array.from({ length: LOBES }, (_, i) => {
-  const a = Math.random() * Math.PI * 2, r = i === 0 ? 0 : rnd(0.45, 1.25);
-  return {
-    base: new THREE.Vector3(Math.cos(a) * r * 1.25, Math.sin(a) * r * 0.85, rnd(-0.5, 0.5)),
-    size: i === 0 ? 1.05 : rnd(0.5, 0.95),
-    f: [rnd(0.03, 0.09), rnd(0.03, 0.09), rnd(0.02, 0.06), rnd(0.04, 0.11)],   // own slow rhythms
-    p: [rnd(0, 6.3), rnd(0, 6.3), rnd(0, 6.3), rnd(0, 6.3)],
-    amp: 0, target: 0, mood: rnd(0.6, 1.4),
-  };
-});
+const SLOTS = 8;
 const uniforms = {
-  uTime: { value: 0 }, uAmp: { value: 0 },
-  uLobePos: { value: lobes.map(() => new THREE.Vector3()) },
-  uLobeSize: { value: lobes.map(l => l.size) },
-  uLobeAmp: { value: lobes.map(() => 0) },
+  uTime: { value: 0 }, uTalk: { value: 0 }, uBreath: { value: 1 }, uSpin: { value: 0 },
+  uBurst: { value: Array.from({ length: SLOTS }, () => new THREE.Vector4(0, 0, 1, -99)) },   // xyz = direction it leans, w = start time
+  uBurstAmp: { value: Array.from({ length: SLOTS }, () => 0) },
   uHot: { value: new THREE.Color() }, uMid: { value: new THREE.Color() }, uEdge: { value: new THREE.Color() },
 };
-const SHAPE = NOISE + `
-uniform float uTime, uAmp; uniform vec3 uLobePos[${LOBES}]; uniform float uLobeSize[${LOBES}], uLobeAmp[${LOBES}];
+const CORE = `
+uniform float uTime, uTalk, uBreath, uSpin; uniform vec4 uBurst[${SLOTS}]; uniform float uBurstAmp[${SLOTS}];
 uniform vec3 uHot, uMid, uEdge;
-// where a point of puff L, direction d, depth r sits right now
-vec3 place(float L, vec3 d, float r, float seed){
-  int i = int(L + 0.5);
-  float n  = snoise(d * 1.3 + vec3(L * 3.1, 0., uTime * (0.03 + L * 0.004)));
-  float n2 = snoise(d * 3.1 + vec3(uTime * 0.05, L * 7.7, seed * 0.05));
-  float amp = uLobeAmp[i];
-  float kick = amp * (0.7 + 0.6 * snoise(d * 2.2 + vec3(L, uTime * 0.35, 0.)));
-  float reach = (1.0 + 0.38 * n + 0.14 * n2 + kick) * uLobeSize[i];
-  return uLobePos[i] + d * r * reach;
+const float RAD = 2.4;
+float h1(float n){ return fract(sin(n * 127.1) * 43758.5453); }
+float wob(float a, float t, float s){ return sin(a*3.+t*.7+s)*.5 + sin(a*5.-t*1.1+1.3+s)*.3 + sin(a*9.+t*.4+2.+s*2.)*.2; }
+// how hard the recent words are hitting a given direction
+float hit(vec3 d, float seed, out float fly){
+  float sh = 0.; fly = 0.;
+  for (int i = 0; i < ${SLOTS}; i++) {
+    float age = uTime - uBurst[i].w; if (age < 0. || age > 4.) continue;
+    float lean = 0.35 + 0.65 * max(dot(d, uBurst[i].xyz), 0.);          // each word leans a different way
+    float pick = step(0.35, h1(seed * 13.7 + uBurst[i].w * 3.1));        // and moves a different set of lights
+    float a = uBurstAmp[i] * lean;
+    sh  += a * exp(-age * 3.5) * min(age * 25., 1.);
+    fly += a * pick * (0.3 + 1.2 * h1(seed + uBurst[i].w)) * age * exp(-age * 2.4) * 4.;
+  }
+  return sh;
 }
-vec3 heat(vec3 p){ float k = clamp(length(p) / 2.1, 0., 1.); return mix(mix(uHot, uMid, smoothstep(0.0, 0.4, k)), uEdge, smoothstep(0.45, 0.95, k)); }`;
+vec3 loopPoint(vec4 L, float s, float u, out vec3 dir, out float shiver){
+  vec3 p = vec3(cos(u) * cos(L.z), sin(u), cos(u) * sin(L.z));
+  float ax = L.x + uSpin * (0.6 + h1(s) * 0.8), ay = L.y;
+  p = vec3(p.x, p.y * cos(ax) - p.z * sin(ax), p.y * sin(ax) + p.z * cos(ax));
+  p = vec3(p.x * cos(ay) + p.z * sin(ay), p.y, -p.x * sin(ay) + p.z * cos(ay));
+  dir = p; float fly; shiver = hit(p, s, fly);
+  float r = RAD * L.w * uBreath * (1. + (0.05 + shiver * 0.22 + uTalk * 0.04) * wob(u * 2., uTime * 0.45, s));
+  return p * r;
+}
+vec3 heat(float k){ return mix(mix(uHot, uMid, smoothstep(0.0, 0.55, k)), uEdge, smoothstep(0.55, 1.0, k)); }
+float facing(vec3 p){ return 0.18 + 0.82 * smoothstep(-RAD, RAD * 0.6, (modelMatrix * vec4(p, 1.)).z); }  // back of the ball fades into the fog
+`;
 
 const burstScene = new THREE.Scene();
 const burstCam = new THREE.PerspectiveCamera(40, 1, 0.1, 200);
-const burst = new THREE.Group(); burst.scale.setScalar(1.75); burstScene.add(burst);
-const randDir = () => { const u = rnd(-1, 1), th = rnd(0, Math.PI * 2), s = Math.sqrt(1 - u * u); return new THREE.Vector3(s * Math.cos(th), s * Math.sin(th), u); };
-const pickLobe = () => Math.random() < 0.22 ? 0 : 1 + Math.floor(Math.random() * (LOBES - 1));
+const burst = new THREE.Group(); burstScene.add(burst);
+const LOOPS = Array.from({ length: 48 }, () => [rnd(0, 6.28), rnd(0, 6.28), rnd(0, 6.28), rnd(0.72, 1.05)]);
+const additive = (vs, fs) => new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, vertexShader: CORE + vs, fragmentShader: fs });
 
-// tangled threads: inside puffs, and strung between neighbouring puffs
+// fog: a soft, glowing body inside the ball so it isn't see-through
 {
-  const dir = [], rr = [], lob = [], seed = [];
-  const push = (d, r, L, s) => { dir.push(d.x, d.y, d.z); rr.push(r); lob.push(L); seed.push(s); };
-  for (let i = 0; i < 9000; i++) {
-    const L = pickLobe(), a = randDir(), s = rnd(0, 10);
-    const bridge = Math.random() < 0.25;
-    const L2 = bridge ? pickLobe() : L;
-    const b = bridge ? randDir() : a.clone().add(randDir().multiplyScalar(rnd(0.2, 0.9))).normalize();
-    push(a, Math.pow(Math.random(), 0.8), L, s); push(b, Math.pow(Math.random(), 0.5), L2, s);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(rr.length * 3), 3));
-  g.setAttribute("aDir", new THREE.Float32BufferAttribute(dir, 3)); g.setAttribute("aR", new THREE.Float32BufferAttribute(rr, 1));
-  g.setAttribute("aLobe", new THREE.Float32BufferAttribute(lob, 1)); g.setAttribute("aSeed", new THREE.Float32BufferAttribute(seed, 1));
+  const N = 1500, a = { aDir: [], aR: [], aSeed: [] };
+  for (let i = 0; i < N; i++) { const u = rnd(-1, 1), th = rnd(0, 6.283), s = Math.sqrt(1 - u * u);
+    a.aDir.push(s * Math.cos(th), s * Math.sin(th), u); a.aR.push(Math.pow(Math.random(), 0.45) * 0.95); a.aSeed.push(rnd(0, 50)); }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+  g.setAttribute("aDir", new THREE.Float32BufferAttribute(a.aDir, 3)); g.setAttribute("aR", new THREE.Float32BufferAttribute(a.aR, 1)); g.setAttribute("aSeed", new THREE.Float32BufferAttribute(a.aSeed, 1));
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 10);
-  const m = new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: SHAPE + `
-      attribute vec3 aDir; attribute float aR, aLobe, aSeed; varying vec3 vCol; varying float vA;
-      void main(){
-        vec3 p = place(aLobe, aDir, aR, aSeed);
-        vCol = heat(p);
-        vA = (0.008 + 0.04 * smoothstep(0.2, 0.8, aR)) * (1. + uLobeAmp[int(aLobe + 0.5)] * 1.5);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.);
-      }`,
-    fragmentShader: `varying vec3 vCol; varying float vA; void main(){ gl_FragColor = vec4(vCol * vA, 1.); }` });
-  burst.add(new THREE.LineSegments(g, m));
+  // a dark inner body first, so threads behind it are hidden rather than shining through
+  const body = new THREE.Mesh(new THREE.SphereGeometry(2.05, 48, 32), new THREE.MeshBasicMaterial({ color: 0x05060c, transparent: true, opacity: 0.55, depthWrite: false }));
+  body.renderOrder = 1; burst.add(body);
+  const fog = new THREE.Points(g, additive(`
+    attribute vec3 aDir; attribute float aR, aSeed; varying vec3 vCol; varying float vA;
+    void main(){
+      vec3 drift = vec3(sin(uTime * .05 + aSeed), sin(uTime * .04 + aSeed * 1.7), sin(uTime * .045 + aSeed * 2.3)) * .12;
+      float fly; float sh = hit(aDir, aSeed, fly);
+      vec3 p = normalize(aDir + drift) * aR * RAD * uBreath * (1. + sh * .12);
+      vCol = heat(aR * .8);
+      vA = (.034 + sh * .035 + uTalk * .01) * facing(p) * (.7 + .3 * sin(uTime * (.15 + fract(aSeed) * .3) + aSeed));
+      vec4 mv = modelViewMatrix * vec4(p, 1.);
+      gl_PointSize = (70. + 90. * fract(aSeed * 3.7)) * (10. / -mv.z);
+      gl_Position = projectionMatrix * mv;
+    }`, `varying vec3 vCol; varying float vA; void main(){ float d = length(gl_PointCoord - .5) * 2.; float a = exp(-d * d * 3.) * max(1. - d, 0.); gl_FragColor = vec4(vCol * vA * a, 1.); }`));
+  fog.renderOrder = 2; burst.add(fog);
 }
-// soft haze and drifting motes
-function cloudPoints(n, sizeMin, sizeMax, alpha, rPow, fragment) {
-  const dir = new Float32Array(n * 3), rr = new Float32Array(n), lob = new Float32Array(n), seed = new Float32Array(n);
-  for (let i = 0; i < n; i++) { dir.set(randDir().toArray(), i * 3); rr[i] = Math.pow(Math.random(), rPow); lob[i] = pickLobe(); seed[i] = rnd(0, 10); }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 3), 3));
-  g.setAttribute("aDir", new THREE.BufferAttribute(dir, 3)); g.setAttribute("aR", new THREE.BufferAttribute(rr, 1));
-  g.setAttribute("aLobe", new THREE.BufferAttribute(lob, 1)); g.setAttribute("aSeed", new THREE.BufferAttribute(seed, 1));
+// threads
+{
+  const SEG = 96, a = { aLoop: [], aSeed: [], aU: [] };
+  LOOPS.forEach((L, li) => { const s = li * 1.618 + 0.3;
+    for (let j = 0; j < SEG; j++) for (const k of [j, j + 1]) { a.aLoop.push(...L); a.aSeed.push(s); a.aU.push((k / SEG) * 6.2832); } });
+  const n = a.aU.length, g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  g.setAttribute("aLoop", new THREE.Float32BufferAttribute(a.aLoop, 4)); g.setAttribute("aSeed", new THREE.Float32BufferAttribute(a.aSeed, 1)); g.setAttribute("aU", new THREE.Float32BufferAttribute(a.aU, 1));
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 10);
-  const m = new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: SHAPE + `
-      attribute vec3 aDir; attribute float aR, aLobe, aSeed; varying vec3 vCol; varying float vA;
-      void main(){
-        vec3 drift = vec3(snoise(aDir + vec3(uTime * 0.02, aSeed, 0.)), snoise(aDir + vec3(aSeed, uTime * 0.02, 1.)), snoise(aDir + vec3(2., aSeed, uTime * 0.02))) * 0.12;
-        vec3 p = place(aLobe, normalize(aDir + drift), aR, aSeed);
-        vCol = heat(p);
-        vA = ${alpha.toFixed(3)} * (1. + uLobeAmp[int(aLobe + 0.5)] * 1.2) * (0.6 + 0.4 * sin(uTime * (0.2 + fract(aSeed) * 0.5) + aSeed * 6.));
-        vec4 mv = modelViewMatrix * vec4(p, 1.);
-        gl_PointSize = (${sizeMin.toFixed(1)} + ${(sizeMax - sizeMin).toFixed(1)} * fract(aSeed * 3.7)) * (10. / -mv.z);
-        gl_Position = projectionMatrix * mv;
-      }`,
-    fragmentShader: `varying vec3 vCol; varying float vA; void main(){ ${fragment} }` });
-  burst.add(new THREE.Points(g, m));
+  const m = new THREE.LineSegments(g, additive(`
+    attribute vec4 aLoop; attribute float aSeed, aU; varying vec3 vCol; varying float vA;
+    void main(){ vec3 d; float sh; vec3 p = loopPoint(aLoop, aSeed, aU, d, sh);
+      vCol = heat(aLoop.w * .85); vA = (.16 + sh * .35 + uTalk * .06) * facing(p);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.); }`,
+    `varying vec3 vCol; varying float vA; void main(){ gl_FragColor = vec4(vCol * vA, 1.); }`));
+  m.renderOrder = 3; burst.add(m);
 }
-cloudPoints(2600, 40, 110, 0.016, 0.55, `float d = length(gl_PointCoord - .5) * 2.; float a = exp(-d * d * 3.5) * max(1. - d, 0.); gl_FragColor = vec4(vCol * vA * a, 1.);`);
-cloudPoints(3500, 1.5, 4, 0.35, 0.5, `vec2 c = gl_PointCoord - .5; float a = smoothstep(.5, 0., length(c)); gl_FragColor = vec4(vCol * vA * a, 1.);`);
-// hot heart that wanders a little inside the cloud
-const burstGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: radialTexture([[0, 1], [0.12, 0.85], [0.35, 0.25], [1, 0]]), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-burstGlow.material.opacity = 0.35; burst.add(burstGlow);
+// lights running along the threads; a word throws some of them off, then they find their way back
+{
+  const N = 2200, a = { aLoop: [], aSeed: [], aLS: [], aU: [], aSpeed: [] };
+  for (let i = 0; i < N; i++) { const li = Math.floor(Math.random() * LOOPS.length);
+    a.aLoop.push(...LOOPS[li]); a.aLS.push(li * 1.618 + 0.3); a.aSeed.push(rnd(0, 50)); a.aU.push(rnd(0, 6.283)); a.aSpeed.push(rnd(0.05, 0.28) * (Math.random() < 0.5 ? -1 : 1)); }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+  g.setAttribute("aLoop", new THREE.Float32BufferAttribute(a.aLoop, 4)); g.setAttribute("aSeed", new THREE.Float32BufferAttribute(a.aSeed, 1));
+  g.setAttribute("aLS", new THREE.Float32BufferAttribute(a.aLS, 1)); g.setAttribute("aU", new THREE.Float32BufferAttribute(a.aU, 1)); g.setAttribute("aSpeed", new THREE.Float32BufferAttribute(a.aSpeed, 1));
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 10);
+  const m = new THREE.Points(g, additive(`
+    attribute vec4 aLoop; attribute float aSeed, aLS, aU, aSpeed; varying vec3 vCol; varying float vA;
+    void main(){
+      float u = aU + uTime * aSpeed * (1. + uTalk * 1.5);
+      vec3 d; float sh; vec3 p = loopPoint(aLoop, aLS, u, d, sh);
+      float fly; hit(d, aSeed, fly);
+      p += d * fly * .55;
+      float k = clamp(length(p) / (RAD * 1.25), 0., 1.);
+      vCol = heat(k); vA = (.55 + .45 * fly) * facing(p);
+      vec4 mv = modelViewMatrix * vec4(p, 1.);
+      gl_PointSize = (2.8 + 2.2 * fract(aSeed * 5.3) + fly * 2.) * (10. / -mv.z);
+      gl_Position = projectionMatrix * mv; }`,
+    `varying vec3 vCol; varying float vA; void main(){ float a = smoothstep(.5, 0., length(gl_PointCoord - .5)); gl_FragColor = vec4(vCol * vA * a, 1.); }`));
+  m.renderOrder = 4; burst.add(m);
+}
+// a warm heart deep in the fog
+const burstGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: radialTexture([[0, 1], [0.15, 0.7], [0.4, 0.15], [1, 0]]), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+burstGlow.material.opacity = 0.45; burstGlow.renderOrder = 5; burst.add(burstGlow);
 
-// moods: every so often a random puff stirs on its own, even in silence
-let nextStir = 2;
-function stir(now, speakingNow) {
-  if (now < nextStir) return;
-  const l = lobes[Math.floor(Math.random() * LOBES)];
-  l.target = Math.max(l.target, speakingNow ? rnd(0.15, 0.3) : rnd(0.08, 0.22));
-  nextStir = now + (speakingNow ? rnd(0.15, 0.5) : rnd(2.5, 7));
+// ---- how it reacts: every word is its own small event ----
+let slot = 0, lastPulse = 0;
+function wordPulse(strength = 1) {
+  const now = performance.now() / 1000;
+  const d = new THREE.Vector3(rnd(-1, 1), rnd(-1, 1), rnd(-0.3, 1)).normalize();
+  uniforms.uBurst.value[slot].set(d.x, d.y, d.z, now);
+  // emphasis varies like a voice does: some words land hard, some barely register
+  const emphasis = Math.random() < 0.18 ? rnd(1.1, 1.5) : rnd(0.35, 0.9);
+  uniforms.uBurstAmp.value[slot] = Math.min(1.6, strength * emphasis * (now - lastPulse < 0.12 ? 0.6 : 1));
+  slot = (slot + 1) % SLOTS; lastPulse = now;
 }
-// a spoken word lights one to three puffs, chosen fresh every time
-function wordPulse() {
-  const n = 1 + Math.floor(Math.random() * 3);
-  for (let k = 0; k < n; k++) { const l = lobes[Math.floor(Math.random() * LOBES)]; l.target = Math.max(l.target, rnd(0.25, 0.65) * l.mood); }
-}
-function updateLobes(now, dt) {
-  lobes.forEach((l, i) => {
-    const w = (k, s) => Math.sin(now * l.f[k] * 6.283 + l.p[k]) * s;
-    uniforms.uLobePos.value[i].set(l.base.x + w(0, 0.35) + w(3, 0.12), l.base.y + w(1, 0.3) + w(3, 0.1), l.base.z + w(2, 0.3));
-    l.target *= Math.pow(0.25, dt);                       // each puff relaxes at its own pace
-    l.amp += (l.target - l.amp) * Math.min(1, dt * (2.2 + l.mood));
-    uniforms.uLobeAmp.value[i] = l.amp;
-    uniforms.uLobeSize.value[i] = l.size * (1 + Math.sin(now * l.f[1] * 4 + l.p[2]) * 0.06);
-  });
-  burstGlow.position.copy(uniforms.uLobePos.value[0]).multiplyScalar(0.6);
+// quiet moments: it breathes unevenly and now and then has a "thought"
+let nextThought = 4;
+function idleLife(now) {
+  if (!speaking && now > nextThought) { wordPulse(rnd(0.12, 0.3)); nextThought = now + rnd(3.5, 11); }
 }
 
 // ---- voice: Ultron talks with the device's built-in voice for now ----
@@ -490,7 +501,7 @@ function say(text) {
   const v = pickVoice(); if (v) u.voice = v;
   u.rate = 0.98; u.pitch = 0.85;
   u.onstart = () => { speaking = true; setState("Speaking"); };
-  u.onboundary = () => { wordPulse(); };
+  u.onboundary = (ev) => { if (ev.name && ev.name !== "word") return; const w = text.slice(ev.charIndex).split(/\s/)[0] || ""; wordPulse(0.6 + Math.min(w.length, 9) * 0.07); };
   u.onend = () => { speaking = false; setState("Listening"); };
   u.onerror = (e) => { speaking = false; setState("Listening"); if (e.error !== "interrupted" && e.error !== "canceled") fakeTalk(text); };
   speechSynthesis.speak(u);
@@ -499,9 +510,10 @@ function say(text) {
 }
 function fakeTalk(text) {
   speaking = true; setState("Speaking");
-  const ms = Math.max(1500, text.split(/\s+/).length * 330);
-  let alive = true; const beat = () => { if (!alive) return; wordPulse(); setTimeout(beat, rnd(140, 480)); }; beat();
-  setTimeout(() => { alive = false; speaking = false; setState("Listening"); }, ms);
+  const ws = text.split(/\s+/); let i = 0;
+  const next = () => { if (i >= ws.length) { speaking = false; setState("Listening"); return; } const w = ws[i++];
+    wordPulse(0.6 + Math.min(w.length, 9) * 0.07); setTimeout(next, 150 + w.length * 55 + (/[,.!?]$/.test(w) ? 260 : 0) + rnd(-30, 60)); };
+  next();
 }
 function setState(s) { const el = $("core-state"); if (el) el.textContent = s; }
 
@@ -524,7 +536,7 @@ function wireInteraction() {
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
     drag.vy = dx * 0.006; drag.vx = dy * 0.006;
   });
-  el.addEventListener("pointerup", () => { drag.on = false; if (drag.moved < 6) { ripple = 0; wordPulse(); } });
+  el.addEventListener("pointerup", () => { drag.on = false; if (drag.moved < 6) wordPulse(0.8); });
   $("talk").addEventListener("click", () => say($("say").value.trim() || greeting() + ". All systems are online. This is how I look when I'm talking to you."));
   $("say-form").addEventListener("submit", (e) => { e.preventDefault(); $("talk").click(); });
   document.querySelectorAll("[data-pal]").forEach(b => b.addEventListener("click", () => setPalette(b.dataset.pal)));
@@ -549,18 +561,20 @@ function layoutBurst() {
 }
 
 function burstFrame(now, dt) {
-  talkTarget = speaking ? 0.35 : 0;
-  talkLevel += (talkTarget - talkLevel) * Math.min(1, dt * 1.5);
-  stir(now, speaking);
-  updateLobes(now, dt);
-  uniforms.uTime.value = now; uniforms.uAmp.value = talkLevel;
+  now = performance.now() / 1000;   // same clock the word bursts use
+  talkTarget = speaking ? 1 : 0;
+  talkLevel += (talkTarget - talkLevel) * Math.min(1, dt * 1.2);
+  idleLife(now);
+  uniforms.uTime.value = now; uniforms.uTalk.value = talkLevel;
+  // uneven breathing: three slow rhythms that never line up
+  uniforms.uBreath.value = 1 + Math.sin(now * 0.31) * 0.025 + Math.sin(now * 0.53 + 1.7) * 0.015 + Math.sin(now * 0.89 + 4.1) * 0.008;
+  uniforms.uSpin.value += dt * (0.04 + 0.025 * Math.sin(now * 0.13) + talkLevel * 0.03);
 
   if (!drag.on) { drag.vx *= 0.95; drag.vy *= 0.95; }
-  burst.rotation.y += drag.vy + dt * 0.015; burst.rotation.x += drag.vx + Math.sin(now * 0.07) * dt * 0.01;
-  const heart = lobes[0].amp;
-  burstGlow.scale.setScalar(0.6 + heart * 1.0 + Math.sin(now * 0.5) * 0.08 + (ripple < 0.8 ? (0.8 - ripple) * 1.5 : 0));
-  bloom.strength = (innerWidth < 600 ? 0.35 : 0.5) + talkLevel * 0.4; bloom.threshold = 0.6;
-  ripple += dt;
+  burst.rotation.y += drag.vy + dt * (0.02 + 0.015 * Math.sin(now * 0.07)); burst.rotation.x += drag.vx + Math.sin(now * 0.05) * dt * 0.012;
+  let recent = 0; for (let i = 0; i < SLOTS; i++) { const age = now - uniforms.uBurst.value[i].w; if (age >= 0 && age < 1.5) recent += uniforms.uBurstAmp.value[i] * Math.exp(-age * 3); }
+  burstGlow.scale.setScalar(2.2 + recent * 0.9 + Math.sin(now * 0.43) * 0.1);
+  bloom.strength = (innerWidth < 600 ? 0.4 : 0.55) + recent * 0.25; bloom.threshold = 0.55;
   composer.render();
 }
 
