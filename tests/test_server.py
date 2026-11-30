@@ -53,3 +53,5 @@ def test_mcp_bridge_lists_tools():
         assert r.status_code == 200, r.text
         assert "startup_brief" in r.text and "approve_action" in r.text
         assert c.post("/mcp/wrong-token/", json=init, headers=headers).status_code == 404
+        r = c.post(f"/mcp/{TOKEN}", json=init, headers=headers, follow_redirects=False)
+        assert r.status_code == 200, r.text
