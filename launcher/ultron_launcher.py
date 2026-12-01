@@ -262,14 +262,14 @@ def bring_to_front(title: str = "Ultron", wait: float = 15.0) -> bool:
 
 
 def play_start_up_overlay(cfg: configparser.SectionProxy, on_ready=None,
-                          script: str = "boot_overlay.py", extra: tuple[str, ...] = (),
+                          script: str = "boot_overlay.py", query: str = "?overlay&bootonly", extra: tuple[str, ...] = (),
                           on_drawn: threading.Event | None = None) -> subprocess.Popen | None:
     """Plays the start-up dial in a see-through window over the desktop (boot_overlay.py).
     Returns the still-open overlay once the dial has flown in (screen white), or None if it couldn't run."""
     pythonw = Path(sys.executable).with_name("pythonw.exe")
     exe = str(pythonw if pythonw.exists() else sys.executable)
     try:
-        proc = subprocess.Popen([exe, str(HERE / script), hud_url(cfg, "?overlay&bootonly"), *extra],
+        proc = subprocess.Popen([exe, str(HERE / script), hud_url(cfg, query), *extra],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception as exc:
@@ -344,7 +344,7 @@ DIAL_SECONDS = 12.8  # start-up window READY -> dial reaches white is 12.3-12.5 
 SMOOTH_START_UP = True  # Kyler's start-up: Edge opens hidden behind the dial (3 clean recorded runs in a row, 2026-12-01)
 
 
-def open_interface_smooth(cfg: configparser.SectionProxy, edge: str) -> bool:
+def open_interface_smooth(cfg: configparser.SectionProxy, edge: str, boot_query: str = "?overlay&bootonly") -> bool:
     """The see-through dial over the desktop, then the interface (approved by Kyler 2026-11-30).
 
     Edge is opened hidden as soon as the dial appears, so by the time the dial has flown into white the
@@ -399,7 +399,7 @@ def open_interface_smooth(cfg: configparser.SectionProxy, edge: str) -> bool:
         finally:
             state["done"].set()
 
-    overlay = play_start_up_overlay(cfg, on_ready=launch, extra=("--fade-in",), on_drawn=drawn)
+    overlay = play_start_up_overlay(cfg, on_ready=launch, query=boot_query, extra=("--fade-in",), on_drawn=drawn)
     state["booted"] = True
     if not state["launched"]:
         return False
@@ -456,7 +456,7 @@ def open_interface(cfg: configparser.SectionProxy) -> None:
             TEST_MODE.unlink()
         smooth = SMOOTH_START_UP or test
         if (smooth and cfg.getboolean("see_through_start_up", fallback=True) and sys.platform == "win32"
-                and open_interface_smooth(cfg, edge)):
+                and open_interface_smooth(cfg, edge, "?overlay&bootonly&solid" if test else "?overlay&bootonly")):  # test: the more solid dial
             return
         if cfg.getboolean("see_through_start_up", fallback=True) and not smooth:  # the start-up as it was before
             overlay = play_start_up_overlay(cfg, script="boot_overlay_old.py")
