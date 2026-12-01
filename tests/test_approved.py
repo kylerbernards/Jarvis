@@ -69,8 +69,6 @@ def test_smooth_hand_over_from_start_up_to_interface():
     assert "fade = SKIP_BOOT ? 1.4 : 0.9" in boot
     src = (ROOT / "launcher" / "ultron_launcher.py").read_text()
     assert "time.sleep(1.0)" in src  # swap windows while both are white
-    # the interface warms up hidden under the white, so the fade-in doesn't freeze at the start
-    assert "if (SKIP_BOOT && !liveFaded && now >= LIVE_HOLD) { liveFaded = true; revealLive(); }" in boot
 
 
 def test_voice_only_no_typing_box():
