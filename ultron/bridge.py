@@ -16,7 +16,7 @@ from .agent import Brain
 from .services import Ultron
 
 INSTRUCTIONS = (
-    "Ultron's bridge to Kyler's iCloud mail, calendar and reminders, Spotify, college Canvas, Kyler's Obsidian notes, plus Ultron's memory. "
+    "Ultron's bridge to Kyler's iCloud mail, calendar and reminders, Spotify, college Canvas, Kyler's Obsidian notes, Kyler's Windows PC, plus Ultron's memory. "
     "Call startup_brief when Kyler says hello, starts up, or asks for the brief. "
     "Tools named request_* only queue an action; it runs after Kyler approves it, either by "
     "texting 'yes <number>' or by you calling approve_action after Kyler explicitly says yes "
@@ -265,5 +265,16 @@ def create_bridge(svc: Ultron, brain: Brain) -> MCPServer:
     def request_delete_note(note: str) -> str:
         """Queue moving a note to Obsidian's trash. Runs only after Kyler approves."""
         return svc.notes_action("delete", note)
+
+    # --- Kyler's Windows PC (through the Ultron launcher) ------------------------------
+
+    @mcp.tool(annotations=WRITE)
+    def pc(action: str, target: str = "", value: int = 0, destination: str = "") -> str:
+        """Control Kyler's Windows PC. Safe, runs right away: open_app (target = app name),
+        open_website (target = site), volume (value 0-100), louder, quieter, mute, unmute,
+        find_files (target = words), open_file / open_folder (target = path from find_files),
+        lock, cancel_shutdown, status. close_app, move_file (destination = folder), delete_file (Recycle Bin),
+        sleep, restart, shutdown only queue an approval. It can never run commands or scripts."""
+        return svc.pc_action(action, target, value, destination)
 
     return mcp

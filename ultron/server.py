@@ -7,6 +7,8 @@ Endpoints
   POST /chat                   talk to Ultron                                  [token]
   POST /approvals/{id}/approve run a queued action                             [token]
   POST /approvals/{id}/deny    cancel a queued action                          [token]
+  GET  /pc/next                next command for Kyler's PC (launcher)          [token]
+  POST /pc/result/{id}         the PC's answer to a command                    [token]
   POST /feedback               "good" / "bad" + why, so Ultron learns          [token]
   GET  /improvements           lessons learned and improvement ideas           [token]
   POST /improvements/review    run the self-review now                         [token]
@@ -55,6 +57,11 @@ DENY_RE = re.compile(r"^\s*(no|n|deny|cancel)\s*#?(\d{4})\s*$", re.I)
 class ChatIn(BaseModel):
     text: str
     channel: str = "app"
+
+
+class PcResultIn(BaseModel):
+    ok: bool
+    result: str = ""
 
 
 class FeedbackIn(BaseModel):
@@ -312,6 +319,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
                 "spotify": {"keys": svc.spotify.configured, "linked": svc.spotify.connected},
                 "canvas": svc.canvas.status(),
                 "obsidian": svc.notes.status(),
+                "pc": svc.pc.status(),
                 "voice": bool(settings.elevenlabs_api_key),
                 "voice_error": voice.last_error,
                 "voice_ok": voice.ok,
@@ -335,6 +343,20 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
     @app.post("/approvals/{approval_id}/deny", dependencies=[Depends(require_token)])
     def deny(approval_id: str) -> dict:
         return {"text": svc.deny_approval(approval_id)}
+
+    @app.get("/pc/next", dependencies=[Depends(require_token)])
+    async def pc_next(wait: float = 0) -> dict:
+        """The PC launcher asks for its next command (waits up to `wait` seconds, max 25)."""
+        loop_until = asyncio.get_running_loop().time() + max(0.0, min(wait, 25.0))
+        while True:
+            cmd = await asyncio.to_thread(svc.pc.next_command)
+            if cmd or asyncio.get_running_loop().time() >= loop_until:
+                return {"command": cmd}
+            await asyncio.sleep(0.4)
+
+    @app.post("/pc/result/{command_id}", dependencies=[Depends(require_token)])
+    def pc_result(command_id: str, body: PcResultIn) -> dict:
+        return {"ok": svc.pc.report(command_id, body.ok, body.result)}
 
     @app.post("/feedback", dependencies=[Depends(require_token)])
     def feedback(body: FeedbackIn) -> dict:
