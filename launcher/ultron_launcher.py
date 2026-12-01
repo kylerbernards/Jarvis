@@ -457,6 +457,28 @@ def wait_for_server(cfg: configparser.SectionProxy, wait: float = SERVER_WAIT, p
         time.sleep(pause)
 
 
+class MicWatch:
+    """Notices a muted or disconnected mic: dead silence (below DEAD_LEVEL) for DEAD_BEATS heartbeats in a row.
+    update() returns True once per silence, so Ultron warns Kyler a single time, and again only after the mic came back."""
+    DEAD_LEVEL = 0.0005
+    DEAD_BEATS = 2  # 2 x 30 s
+
+    def __init__(self) -> None:
+        self.quiet = 0
+        self.warned = False
+
+    def update(self, loudest: float) -> bool:
+        if loudest >= self.DEAD_LEVEL:
+            self.quiet = 0
+            self.warned = False
+            return False
+        self.quiet += 1
+        if self.quiet >= self.DEAD_BEATS and not self.warned:
+            self.warned = True
+            return True
+        return False
+
+
 def open_interface(cfg: configparser.SectionProxy) -> None:
     if ultron_window_open():  # Edge keeps running after its window closes, so look for the window itself
         LOG.info("Ultron is already open; bringing it to the front")
@@ -676,6 +698,7 @@ def listen(cfg: configparser.SectionProxy) -> None:
         threading.Thread(target=start_up, args=(cfg, busy), daemon=True).start()
 
     loudest = {"level": 0.0, "since": time.monotonic()}
+    mic_watch = MicWatch()
 
     def on_audio(indata, frames, time_info, status) -> None:
         level = float(np.sqrt(np.mean(np.square(indata[:, 0]))))
@@ -683,6 +706,10 @@ def listen(cfg: configparser.SectionProxy) -> None:
         loudest["level"] = max(loudest["level"], level)
         if now - loudest["since"] >= 30:  # a heartbeat in launcher.log, for tuning
             LOG.info("Mic: background %.5f, loudest %.5f in the last 30 s", detector.background(), loudest["level"])
+            if mic_watch.update(loudest["level"]):
+                LOG.warning("The microphone has been silent for a minute: muted or unplugged?")
+                threading.Thread(target=speak, args=("My microphone sounds muted. Unmute it and I can hear you again.",),
+                                 daemon=True).start()
             loudest.update(level=0.0, since=now)
         hit = detector.feed(level, now)
         if detector.last_note:
