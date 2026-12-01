@@ -31,3 +31,15 @@ def test_panels_stay_up_and_can_be_moved():
 def test_big_view_can_be_dragged_too():
     # Kyler 2026-12-01: "if something is in the big view it cant be dragged"
     assert 'window.__panelMoves.attach(w, ".ph");' in APP and ".talk2 #big > .pw { translate:" in APP
+
+
+def test_weekly_schedule_is_the_week_view_not_the_two_day_panel():
+    # Kyler 2026-12-01: asking for the weekly schedule kept popping up "a little two day thing"
+    assert r"\bweekly\b" in APP and "week('?s)?" in APP
+    assert 'if (a.panel === "calendar" && BIG.week.test.test(question)) return;' in APP
+
+
+def test_the_ai_only_opens_what_kyler_asked_for():
+    assert "if (!asked) return;" in APP
+    from ultron.agent import SCREEN_STYLE
+    assert "never add extra panels" in SCREEN_STYLE
