@@ -132,3 +132,63 @@ def test_hud_page_and_panels():
         m = c.get(f"/hud/api/mail/{p['mail'][0]['uid']}", headers=auth).json()
         assert m["from"] == "Sam" and "body" in m
         assert c.get("/hud/api/mail/nope", headers=auth).status_code == 404
+
+
+def test_phone_numbers_match_in_any_format():
+    from ultron.server import e164, same_phone
+
+    assert same_phone("+15415550100", "(541) 555-0100")
+    assert same_phone("+1 541-555-0100", "15415550100")
+    assert not same_phone("+15415550199", "541-555-0100")
+    assert not same_phone("", "")
+    assert e164("541 555 0100") == "+15415550100"
+
+
+def test_consent_page_is_public():
+    app, _, _ = build()
+    with TestClient(app) as c:
+        r = c.get("/sms/consent")
+        assert r.status_code == 200 and "STOP" in r.text
+
+
+def _sms_app(monkeypatch):
+    import ultron.server as server
+
+    sent = []
+    monkeypatch.setattr(server, "send_sms", lambda settings, text: sent.append(text))
+    settings = Settings(token=TOKEN, twilio_account_sid="AC1", twilio_auth_token="secret",
+                        twilio_from_number="+18885550100", owner_phone="541-555-0100",
+                        public_base_url="https://ultron.test")
+    svc = Ultron(settings, Store(), mail=FakeMail(), calendar=FakeCalendar(),
+                 weather_fn=lambda: [], news_fn=lambda: [])
+    return create_app(settings, svc, Brain(svc)), svc, sent
+
+
+def _signed(form):
+    from twilio.request_validator import RequestValidator
+
+    sig = RequestValidator("secret").compute_signature("https://ultron.test/sms", form)
+    return {"X-Twilio-Signature": sig}
+
+
+def test_owner_text_is_answered_by_a_follow_up_text(monkeypatch):
+    app, svc, sent = _sms_app(monkeypatch)
+    svc.send_email("a@b.c", "s", "b")
+    aid = svc.store.pending_approvals()[0]["id"]
+    form = {"From": "+15415550100", "Body": f"yes {aid}"}
+    with TestClient(app) as c:
+        r = c.post("/sms", data=form, headers=_signed(form))
+        assert r.status_code == 200 and "<Message>" not in r.text
+    assert sent and sent[0].startswith("Done")
+
+
+def test_strangers_and_bad_signatures_are_ignored(monkeypatch):
+    app, _, sent = _sms_app(monkeypatch)
+    stranger = {"From": "+15415550199", "Body": "brief"}
+    with TestClient(app) as c:
+        assert c.post("/sms", data=stranger, headers=_signed(stranger)).status_code == 204
+        owner = {"From": "+15415550100", "Body": "brief"}
+        assert c.post("/sms", data=owner, headers={"X-Twilio-Signature": "nope"}).status_code == 403
+        stop = {"From": "+15415550100", "Body": "STOP"}
+        assert c.post("/sms", data=stop, headers=_signed(stop)).status_code == 200
+    assert sent == []
