@@ -270,7 +270,14 @@ class Spotify:
 
     def my_playlists(self) -> list[dict]:
         data = self._call("GET", "/me/playlists", {"limit": 50}) or {}
-        return [{"name": p["name"], "uri": p["uri"]} for p in data.get("items", []) if p]
+        out = []
+        for p in data.get("items", []):
+            if not p:
+                continue
+            count = (p.get("items") or p.get("tracks") or {}).get("total")  # Spotify renamed tracks -> items in 2026
+            out.append({"name": p["name"], "uri": p["uri"], "tracks": count,
+                        "owner": (p.get("owner") or {}).get("display_name", "")})
+        return out
 
     def _find(self, query: str, kind: str) -> dict:
         if query.startswith("spotify:"):

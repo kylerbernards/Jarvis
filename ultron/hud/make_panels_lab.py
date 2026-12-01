@@ -695,7 +695,7 @@ const TOPICS = {
   },
   reminders: {
     side: "right",
-    test: /\b(remind(er|ers)?|to-?dos?|tasks?|list|need to do)\b/i,
+    test: /^(?!.*\bplaylists?\b)[^]*?\b(remind(er|ers)?|to-?dos?|tasks?|list|need to do)\b/i,
     prep: () => data(),
     build: (d) => { if (!d || d.reminders == null) return null; const r = d.reminders;
       const due = (x) => !x.due ? "" : ymd.format(new Date(x.due)) <= ymd.format(new Date()) ? "Today" : wdFmt.format(new Date(x.due));
@@ -716,6 +716,19 @@ TOPICS.music = {
     if (n.error) return clean(n.error); if (!n.title) return "Nothing's playing right now.";
     return `${n.playing ? "This is" : "Paused on"} ${clean(n.title)} by ${clean(n.artist)}.`; },
   cues: [],
+};
+TOPICS.playlists = {
+  side: "left",
+  // only when Kyler asks to SEE them; "what playlists do I have?" is answered by voice alone (Kyler 2026-11-30)
+  test: /\b(show|see|pull up|bring up|put up|display|open)\b[^.?!]*\bplaylists?\b/i,
+  prep: () => api("/spotify/api/playlists"),
+  build: (d) => { if (!d || !d.linked || !d.playlists) return null; const p = d.playlists;
+    return panel("07", "Playlists", `${p.length} saved`, p.length ? rows(p.slice(0, 12).map(x => [x.tracks != null ? `${x.tracks} songs` : "Playlist", clean(x.name), "", ""]))
+      : `<div class="rows"><div class="rw in"><span class="k">Spotify</span><span class="t">No playlists yet</span><span class="r"></span></div></div>`); },
+  say: (d) => { if (!d || !d.linked) return "Spotify isn't linked yet."; if (!d.playlists) return clean(d.error || unavailable("playlists"));
+    const p = d.playlists; if (!p.length) return "You don't have any playlists yet.";
+    return `You've got ${plural(p.length, "playlist")}. ${andList(p.slice(0, 12).map(x => clean(x.name)))}${p.length > 12 ? `, and ${p.length - 12} more` : ""}. Say shuffle and a name to start one.`; },
+  cues: (d) => (d && d.playlists || []).slice(0, 12).map(x => clean(x.name)),
 };
 const BRIEF_KEYS = ["mail", "weather", "calendar"];
 const FALLBACK = async (q) => { const r = await api("/chat", { method: "POST", body: JSON.stringify({ text: q, channel: "hud" }) });
@@ -774,7 +787,7 @@ $("lock-form").addEventListener("submit", async (e) => { e.preventDefault(); con
 ["lock"].forEach(id => { $(id).addEventListener("pointerdown", (e) => e.stopPropagation()); $(id).addEventListener("pointerup", (e) => e.stopPropagation()); });
 if (!getKey()) showLock(); else data().catch(() => {});
 // ---- now playing (Spotify): the Orbit panel sits in the corner while music plays ----
-ORDER.push("music");
+ORDER.push("music", "playlists");
 let NP = null, npAt = 0, npTimer = null, npHide = null;
 const mmss = (ms) => { const s = Math.max(0, Math.round((ms || 0) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 async function npPoll(force) {

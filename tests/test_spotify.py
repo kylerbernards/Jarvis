@@ -42,7 +42,7 @@ class FakeSpotifyApi:
                      "album": []}[kind]
             return httpx.Response(200, json={kind + "s": {"items": items}})
         if path == "/v1/me/playlists":
-            return httpx.Response(200, json={"items": [{"name": "Gym", "uri": "spotify:playlist:mine"}]})
+            return httpx.Response(200, json={"items": [{"name": "Gym", "uri": "spotify:playlist:mine", "items": {"total": 42}}]})
         if path == "/v1/me/player" and request.method == "GET":
             if not self.active:
                 return httpx.Response(204)
@@ -144,3 +144,5 @@ def test_connect_flow_through_server():
         assert now["linked"] and now["title"] == "One More Time"
         nxt = c.get("/spotify/api/next", headers={"Authorization": f"Bearer {TOKEN}"}).json()
         assert nxt == {"next": "Glass Harbor by Tide"}
+        pl = c.get("/spotify/api/playlists", headers={"Authorization": f"Bearer {TOKEN}"}).json()
+        assert pl == {"linked": True, "playlists": [{"name": "Gym", "tracks": 42}]}
