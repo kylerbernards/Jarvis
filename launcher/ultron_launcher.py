@@ -243,7 +243,7 @@ def open_interface(cfg: configparser.SectionProxy) -> None:
         subprocess.Popen(interface_command(cfg, edge, "?live" if overlay else ""))
         bring_to_front()
         if overlay:
-            time.sleep(0.6)  # let the interface paint its white frame before the overlay goes
+            time.sleep(1.0)  # the interface holds white for 1.6 s, so swap windows while both are white
             overlay.kill()
         return
     import webbrowser
