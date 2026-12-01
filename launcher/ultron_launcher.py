@@ -441,6 +441,10 @@ def open_interface(cfg: configparser.SectionProxy) -> None:
         bring_to_front(wait=2)
         return
     edge = find_edge()
+    if edge and BRAIN_TEST.exists():  # Claude's recorded check of the brain view (Kyler OK'd 2026-12-01)
+        BRAIN_TEST.unlink()
+        record_brain_demo(cfg, edge)
+        return
     if edge:
         try:
             if remember_mic(hud_profile(), cfg["server_url"]):
@@ -566,6 +570,26 @@ def wake_phrase_loop(cfg: configparser.SectionProxy, trigger) -> None:
         except Exception as exc:
             LOG.warning("Wake phrase listener stopped: %s", exc)
         time.sleep(5)  # restart it if it ever stops
+
+
+BRAIN_TEST = HERE / "test_brain.txt"  # with test_start.txt: open the brain-view demo instead and record it
+
+
+def record_brain_demo(cfg: configparser.SectionProxy, edge: str) -> None:
+    """Opens the interface with the silent brain-view demo (?demo=brain) and keeps recording to the end.
+    test_start.txt already records the first 26 s; this records the next 34 s, so only one recorder runs."""
+    from screen_record import record
+
+    subprocess.Popen(interface_command(cfg, edge, "?live&novid&demo=brain"))
+    bring_to_front()
+    folder = HERE / "recordings" / (time.strftime("%Y%m%d-%H%M%S") + "-brain-part2")
+
+    def later() -> None:
+        time.sleep(26.5)
+        record(folder, seconds=34.0, log=LOG)
+
+    threading.Thread(target=later, daemon=True).start()
+    LOG.info("Opened the brain-view demo for a recorded check")
 
 
 TEST_FILE = HERE / "test_start.txt"
