@@ -27,6 +27,7 @@ import asyncio
 import contextlib
 import hmac
 import re
+import threading
 from xml.sax.saxutils import escape
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
@@ -228,6 +229,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
         raise RuntimeError("Set ULTRON_TOKEN to a long random string (24+ characters).")
     svc = svc or Ultron(settings, Store(settings.db_path))
     voice = Voice(settings)
+    threading.Thread(target=voice.check, daemon=True).start()  # /health then shows if the voice really works
     brain = brain or Brain(svc)
     bridge = create_bridge(svc, brain)
     mcp_app = bridge.streamable_http_app(streamable_http_path="/", stateless_http=True, host="0.0.0.0")
@@ -311,6 +313,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
                 "canvas": svc.canvas.status(),
                 "voice": bool(settings.elevenlabs_api_key),
                 "voice_error": voice.last_error,
+                "voice_ok": voice.ok,
                 # True when the data folder is a mounted volume, so memory survives redeploys
                 "memory_saved": bool(os.environ.get("RAILWAY_VOLUME_MOUNT_PATH"))
                 or os.path.ismount(str(settings.data_dir.resolve())),
