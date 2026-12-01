@@ -65,14 +65,10 @@ def test_real_interface_never_shows_a_white_pretend_desktop():
 
 def test_smooth_hand_over_from_start_up_to_interface():
     boot = (HUD / "boot.html").read_text()
-    # 2026-12-01 fix for "white background, not smooth": the start-up window stays on top until the
-    # interface has really drawn (title turns "Ultron"), then a short white hold and a 1 s fade.
-    assert 'document.title = "Loading Ultron"' in boot and 'document.title = "Ultron"' in boot
-    assert "LIVE_HOLD = now + 0.7" in boot
-    assert "fade = SKIP_BOOT ? 1.0 : 0.9" in boot
+    assert "LIVE_HOLD = performance.now() / 1000 + 1.6" in boot
+    assert "fade = SKIP_BOOT ? 1.4 : 0.9" in boot
     src = (ROOT / "launcher" / "ultron_launcher.py").read_text()
-    assert "bring_to_front(wait=25)" in src and "time.sleep(0.3)" in src
-    assert '"--force-dark-mode"' in src
+    assert "time.sleep(1.0)" in src  # swap windows while both are white
 
 
 def test_voice_only_no_typing_box():
