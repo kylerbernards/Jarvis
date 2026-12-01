@@ -104,19 +104,57 @@ def interface_command(cfg: configparser.SectionProxy, edge: str) -> list[str]:
             "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check"]
 
 
-def interface_is_open() -> bool:
-    """True while an Ultron window (Edge with the UltronHUD profile) is already open."""
-    if sys.platform != "win32":
+def _is_ultron_window(hwnd, title: str = "Ultron") -> bool:
+    """A real, on-screen Edge window showing Ultron (not a closed one Edge keeps hidden in the background)."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    if not user32.IsWindowVisible(hwnd):
+        return False
+    buf = ctypes.create_unicode_buffer(256)
+    user32.GetWindowTextW(hwnd, buf, 256)
+    if not (buf.value == title or buf.value.startswith(title + " ")):
+        return False
+    cloaked = wintypes.DWORD(0)
+    try:
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+    except Exception:
+        pass
+    if cloaked.value:
+        return False
+    pid = wintypes.DWORD(0)
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    k32 = ctypes.windll.kernel32
+    h = k32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
         return False
     try:
-        out = subprocess.run(
-            ["powershell", "-NoProfile", "-Command",
-             "Get-CimInstance Win32_Process -Filter \"name='msedge.exe'\" | "
-             "Where-Object { $_.CommandLine -like '*UltronHUD*' } | Measure-Object | Select-Object -ExpandProperty Count"],
-            capture_output=True, text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return out.stdout.strip() not in ("", "0")
-    except Exception:
+        name = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(1024)
+        k32.QueryFullProcessImageNameW(h, 0, name, ctypes.byref(size))
+        return name.value.lower().endswith("msedge.exe")
+    finally:
+        k32.CloseHandle(h)
+
+
+def ultron_window_open() -> bool:
+    if sys.platform != "win32":
         return False
+    import ctypes
+    from ctypes import wintypes
+
+    found: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        if _is_ultron_window(hwnd):
+            found.append(hwnd)
+            return False
+        return True
+
+    ctypes.windll.user32.EnumWindows(each, 0)
+    return bool(found)
 
 
 def bring_to_front(title: str = "Ultron", wait: float = 15.0) -> bool:
@@ -132,12 +170,9 @@ def bring_to_front(title: str = "Ultron", wait: float = 15.0) -> bool:
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def each(hwnd, _):
-        if user32.IsWindowVisible(hwnd):
-            buf = ctypes.create_unicode_buffer(256)
-            user32.GetWindowTextW(hwnd, buf, 256)
-            if buf.value == title or buf.value.startswith(title + " "):
-                found.append(hwnd)
-                return False
+        if _is_ultron_window(hwnd, title):
+            found.append(hwnd)
+            return False
         return True
 
     deadline = time.monotonic() + wait
@@ -159,7 +194,7 @@ def bring_to_front(title: str = "Ultron", wait: float = 15.0) -> bool:
 
 
 def open_interface(cfg: configparser.SectionProxy) -> None:
-    if interface_is_open():
+    if ultron_window_open():  # Edge keeps running after its window closes, so look for the window itself
         LOG.info("Ultron is already open; bringing it to the front")
         bring_to_front(wait=2)
         return
