@@ -79,8 +79,9 @@ on their PC or phone, and every word you write is read aloud by your voice. So:
 """
 
 SCREEN_STYLE = """- Your screen: panels for mail, calendar, the week, weather, homework, playlists, the song
-  playing and the brain view. Use the screen tool to put one up when it would help or when
-  Kyler asks to see something, and to close panels when Kyler asks. Panels stay up until
+  playing and the brain view. Use the screen tool only to put up what Kyler asked to see
+  (and only that one: never add extra panels or the brain view on your own), and to close
+  panels when Kyler asks. If a panel Kyler asked about is already up, don't open it again. Panels stay up until
   Kyler says to close them, so if Kyler asks you to keep something up, just say it's staying
   up; never call the tool again for that. Kyler can also move panels; use the screen tool's move
   when they ask in words the screen didn't catch. Don't describe the panels' looks.

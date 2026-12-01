@@ -1382,6 +1382,11 @@ async function onScreenAction(a, question, myRun, lit) {
     if (w) panelMoves.moveTo(w, "to the " + (a.position || "")); return; }
   if (a.action === "reset_positions") { panelMoves.reset(); return; }
   if (a.action === "close") { if (a.panel === "week") closeBig(); else if (a.panel === "brain") { if (window.__brain && window.__brain.isOpen) window.__brain.close(); } else closePanel(a.panel); return; }
+  // Ultron's brain only opens what Kyler actually asked for (Kyler 2026-12-01: no unrequested pop-ups)
+  const asked = a.panel === "brain" ? /\b(brain|notes?|graph)\b/i.test(question)
+    : (PANEL_OF[a.panel] && PANEL_OF[a.panel].test(question)) || (a.panel === "week" ? BIG.week.test.test(question) : TOPICS[a.panel] && TOPICS[a.panel].test.test(question));
+  if (!asked) return;
+  if (a.panel === "calendar" && BIG.week.test.test(question)) return;   // a week question gets the week view only, never the two-day schedule too
   if (a.panel === "brain") { if (window.__brain && !window.__brain.isOpen) window.__brain.open(); return; }
   if (a.panel === "week") { if (!(bigOpen && bigKindOpen === "week")) { const x = await showBig("week", question, myRun); if (x) lit.push(x); } return; }
   if (TOPICS[a.panel] && !shown.some(w => w.dataset.topic === a.panel)) { const x = await showTopic(a.panel, question, myRun); if (x) lit.push(x); }
@@ -1632,7 +1637,7 @@ const BIG = {
     cues: (c) => c.paras.map(p => p.split(" ").slice(0, 4).join(" ")),
   },
   week: {
-    test: /\b(this|the|my|next) week\b|\bweek ahead\b|\bnext few days\b|\bweekend\b/i,
+    test: /\b(this|the|my|next|every) week('?s)?\b|\bweekly\b|\bweek ahead\b|\bfor the week\b|\bnext few days\b|\bweekend\b/i,   // "weekly schedule" is the week view, not the two-day schedule panel (Kyler 2026-12-01)
     prep: async () => { const w = await api("/hud/api/week"); if (w.events == null) return { only: unavailable("calendar") }; return w; },
     build: (w) => {
       const f = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: PT }), g = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: PT }), long = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: PT });
