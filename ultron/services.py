@@ -8,6 +8,7 @@ rules are the same everywhere.
 
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
@@ -21,6 +22,8 @@ from .notes import NoteError, Notes
 from .pc import ALL_ACTIONS as PC_ACTIONS, RISKY_ACTIONS as PC_RISKY, PcControl, describe as pc_describe
 from .spotify import Spotify
 from .store import Store
+
+log = logging.getLogger(__name__)
 
 # Actions that always need Kyler's yes first.
 RISKY_ACTIONS = {"send_email", "trash_email", "delete_event", "delete_reminder"}
@@ -199,7 +202,69 @@ class Ultron:
                 label = text if len(text) <= 42 else text[:40].rsplit(" ", 1)[0] + "…"
                 g["nodes"].append({"id": fid, "label": label, "kind": "memory", "folder": "Ultron's memory", "text": text})
                 g["links"].append({"source": f"mem:{(f.get('topic') or 'general').lower()}", "target": fid})
+        try:
+            self._brain_canvas(g)
+        except Exception:
+            log.warning("Canvas left out of the brain view", exc_info=True)
         return g
+
+    def _brain_canvas(self, g: dict) -> None:
+        """Canvas classes and their upcoming and missing work (read-only). A class joins the vault
+        folder or hub note with the same name, so "show me MATH 241" brings both up together."""
+        import re
+
+        if not self.canvas.configured:
+            return
+        courses = self.canvas.courses()
+        if not courses:
+            return
+        code_re = re.compile(r"\b([A-Z]{2,4})\s*(\d{3}[A-Z]?)\b")
+        squash = lambda s: re.sub(r"[^a-z0-9]", "", s.lower())
+        vault = {}
+        for n in g["nodes"]:
+            if n["kind"] == "folder" or n.get("hub"):
+                vault.setdefault(squash(n["label"]), n)
+        hub = "canvas:"
+        g["nodes"].append({"id": hub, "label": "Canvas", "kind": "folder", "folder": ""})
+        by_name = {}
+        for c in courses:
+            m = code_re.search(c.get("code") or "") or code_re.search(c.get("name") or "")
+            short = f"{m.group(1)} {m.group(2)}" if m else (c.get("code") or c["name"])
+            grade = ""
+            if c.get("grade") or c.get("score") is not None:
+                grade = " Current grade " + " ".join(str(x) for x in (
+                    c.get("grade"), f"({c['score']:g}%)" if isinstance(c.get("score"), (int, float)) else None) if x) + "."
+            about = f"{c['name']} on Canvas.{grade}"
+            node = vault.get(squash(short))
+            if node is not None:
+                node["extra"] = about
+            else:
+                node = {"id": f"canvas:c:{c['id']}", "label": short, "kind": "course", "hub": True,
+                        "folder": "Canvas", "text": about}
+                g["nodes"].append(node)
+            g["links"].append({"source": hub, "target": node["id"]})
+            by_name[c["name"]] = node
+        work = [(a, False) for a in self.canvas.upcoming(14)]
+        try:
+            work += [(a, True) for a in self.canvas.missing()]
+        except Exception:
+            log.warning("Canvas missing work left out of the brain view", exc_info=True)
+        seen = {n["id"] for n in g["nodes"]}
+        for a, missing in work:
+            parent = by_name.get(a.get("course", ""))
+            aid = f"canvas:a:{a.get('course', '')}:{a.get('title', '')}"
+            if aid in seen:
+                continue
+            seen.add(aid)
+            pts = a.get("points")
+            text = (f"Missing. It was due {a.get('due_text') or 'earlier'}." if missing
+                    else f"Due {a.get('due_text') or 'soon'}.")
+            if isinstance(pts, (int, float)):
+                text += f" Worth {pts:g} points."
+            g["nodes"].append({"id": aid, "label": a.get("title") or "Untitled", "kind": "assignment",
+                               "folder": parent["label"] if parent else "Canvas", "text": text,
+                               "due": a.get("due"), "missing": missing})
+            g["links"].append({"source": parent["id"] if parent else hub, "target": aid})
 
     # ---- Obsidian notes ------------------------------------------------------------
 
