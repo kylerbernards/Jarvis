@@ -262,6 +262,8 @@ def format_brief_plain(data: dict) -> str:
     school = data.get("schoolwork") or {}
     if school.get("due_soon"):
         lines.append("Schoolwork due: " + "; ".join(f"{a['title']} ({a['course']}) {a['due_text']}" for a in school["due_soon"][:6]) + ".")
+    if "access_expires_in_days" in school:
+        lines.append(f"Canvas access runs out in {school['access_expires_in_days']} day(s); ask Claude to renew it.")
     if school.get("missing"):
         lines.append(f"{len(school['missing'])} assignment(s) are marked missing in Canvas.")
     if data.get("headlines"):
