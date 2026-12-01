@@ -116,9 +116,19 @@ class Ultron:
         out = []
         for folder, m in found[:max(1, min(limit, 10))]:
             full = self.mail.read_message(m["uid"], folder)
+            self.store.log_report(f"{folder}/{m['uid']}", full.get("date", ""), full.get("subject", ""),
+                                  full.get("body", ""))
             out.append({"date": full.get("date", ""), "from": full.get("from", ""),
                         "subject": full.get("subject", ""), "text": full.get("body", "")})
         return out
+
+    def log_trades(self, trades: list[dict]) -> str:
+        n = self.store.add_trades(trades)
+        self.store.audit("ultron", "log_trades", f"{n} new of {len(trades)}")
+        return f"Saved {n} new trade(s); {len(trades) - n} were already known."
+
+    def trade_history(self, bot: str = "", limit: int = 50) -> list[dict]:
+        return self.store.trades(bot, min(limit, 500))
 
     def mark_email_read(self, uid: str, folder: str = "INBOX") -> str:
         self.mail.mark_read(uid, folder)

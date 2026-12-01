@@ -64,6 +64,26 @@ CREATE TABLE IF NOT EXISTS improvements (
   status TEXT NOT NULL DEFAULT 'proposed',
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS trades (
+  id INTEGER PRIMARY KEY,
+  key TEXT NOT NULL UNIQUE,
+  ts TEXT NOT NULL DEFAULT '',
+  bot TEXT NOT NULL DEFAULT '',
+  asset TEXT NOT NULL DEFAULT '',
+  side TEXT NOT NULL DEFAULT '',
+  size TEXT NOT NULL DEFAULT '',
+  price TEXT NOT NULL DEFAULT '',
+  result TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_report_log (
+  key TEXT PRIMARY KEY,
+  date TEXT NOT NULL DEFAULT '',
+  subject TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -292,3 +312,34 @@ class Store:
 
     def set(self, key: str, value: str) -> None:
         self._exec("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+
+
+    # ---- Grok bot trades (read-only history; Ultron never places trades) -----
+
+    TRADE_FIELDS = ("ts", "bot", "asset", "side", "size", "price", "result", "note")
+
+    def add_trades(self, trades: list[dict]) -> int:
+        """Save trades from bot reports; the same trade seen twice is stored once. Returns how many were new."""
+        added = 0
+        for t in trades:
+            row = {f: " ".join(str(t.get(f, "") or "").split())[:200] for f in self.TRADE_FIELDS}
+            if not (row["asset"] or row["note"]):
+                continue
+            key = "|".join(row[f].lower() for f in ("ts", "bot", "asset", "side", "size", "price"))
+            cur = self._exec(
+                "INSERT OR IGNORE INTO trades (key, ts, bot, asset, side, size, price, result, note, created_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (key, *(row[f] for f in self.TRADE_FIELDS), _now()))
+            added += cur.rowcount
+        return added
+
+    def trades(self, bot: str = "", limit: int = 100) -> list[dict]:
+        if bot:
+            return self._all("SELECT * FROM trades WHERE lower(bot) LIKE ? ORDER BY ts DESC, id DESC LIMIT ?",
+                             (f"%{bot.lower()}%", limit))
+        return self._all("SELECT * FROM trades ORDER BY ts DESC, id DESC LIMIT ?", (limit,))
+
+    def log_report(self, key: str, date: str, subject: str, text: str) -> None:
+        """Keep the raw report text so nothing is lost even if a trade was misread."""
+        self._exec("INSERT OR IGNORE INTO bot_report_log (key, date, subject, text, created_at) VALUES (?,?,?,?,?)",
+                   (key, date, subject, text[:20000], _now()))

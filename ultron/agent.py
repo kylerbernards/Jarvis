@@ -167,11 +167,40 @@ def make_tools(svc: Ultron) -> list:
         Use when he asks for his bot report, how the bots are doing or what they traded. Read-only: you
         can only report what the bots emailed; never place trades or touch keys. Summarise aloud in two
         or three sentences (profit or loss, trades, anything odd) and say how old the report is.
+        After reading, also call log_trades with every trade in the reports so the history is kept.
 
         Args:
             limit: How many of the newest reports, at most 10.
         """
         return _json(svc.bot_reports(limit))
+
+    @beta_tool
+    @logged
+    def log_trades(trades_json: str) -> str:
+        """Save trades from Grok bot reports into Ultron's trade memory (the same trade is never stored twice).
+
+        Args:
+            trades_json: JSON list of objects with any of ts (ISO time), bot, asset, side (buy/sell),
+                size, price, result (profit or loss, as written), note. Copy values as the report wrote them.
+        """
+        try:
+            trades = json.loads(trades_json)
+        except ValueError:
+            return "That wasn't valid JSON; send a list of trade objects."
+        if not isinstance(trades, list):
+            return "Send a JSON list of trade objects."
+        return svc.log_trades([t for t in trades if isinstance(t, dict)])
+
+    @beta_tool
+    @logged
+    def trade_history(bot: str = "", limit: int = 50) -> str:
+        """Kyler's remembered Grok bot trades, newest first. Read-only.
+
+        Args:
+            bot: Only this bot's trades (part of its name); empty for all.
+            limit: How many, at most 500.
+        """
+        return _json(svc.trade_history(bot, limit))
 
     @beta_tool
     @logged
@@ -518,7 +547,7 @@ def make_tools(svc: Ultron) -> list:
         return svc.pc_action(action, target, value, destination)
 
     return [
-        list_email, search_email, read_email, bot_reports, mark_email_read, file_email, draft_email,
+        list_email, search_email, read_email, bot_reports, log_trades, trade_history, mark_email_read, file_email, draft_email,
         request_send_email, request_delete_email, list_events, add_event, change_event, request_delete_event,
         remember, recall, correct_memory, forget_memory, get_weather, list_pending_approvals,
         record_lesson, propose_improvement, list_improvements, send_improvements_to_telegram, spotify, canvas,

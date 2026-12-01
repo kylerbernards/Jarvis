@@ -1717,10 +1717,12 @@ function hint(t) { ear.textContent = t; ear.hidden = !t; }
 // always listening (no typing): hears a question, answers it; ignores what it hears while it is talking
 function listen() {
   if (!SR || muted || recA || micBlocked) return;
-  const r = new SR(); recA = r; r.lang = "en-US"; r.continuous = true; r.interimResults = false;
-  r.onresult = (e) => { const res = e.results[e.results.length - 1]; if (!res.isFinal) return;
-    const t = res[0].transcript.trim(); if (!t || speaking || muted || enrolling) return;
-    if (performance.now() - lastSpeaking < 1500) return;  // short tail: the mic still hears the end of Ultron's own voice
+  const r = new SR(); recA = r; r.lang = "en-US"; r.continuous = true; r.interimResults = true;
+  r.onresult = (e) => { const res = e.results[e.results.length - 1];
+    if (!res.isFinal) { if (speaking) bargeWords(res[0].transcript); return; }
+    const t = res[0].transcript.trim(); if (!t || muted || enrolling) return;
+    if (speaking && !bargeWords(t)) return;               // Ultron is talking: only Kyler's own words (not an echo) stop it
+    if (performance.now() - bargedAt > 15000 && performance.now() - lastSpeaking < 1500) return;  // short tail: the mic still hears the end of Ultron's own voice
     heard(t); };
   r.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") { micBlocked = true; hint("Allow the microphone so I can hear you"); } };
   r.onend = () => { recA = null; if (!muted && !micBlocked) setTimeout(listen, 250); };
@@ -1773,6 +1775,7 @@ function analyse(x, now) {
   let e = 0; for (let i = 0; i < FN; i++) e += x[i] * x[i]; e /= FN;
   noise = e < noise ? noise * 0.8 + e * 0.2 : noise * 1.002;
   const voiced = e > noise * 8 && e > 2e-6;
+  bargeFeed(e, voiced, now);
   if (!voiced) { frames.push({ t: now, v: false }); trim(now); return; }
   const pw = power(x), mel = melFB.map(w => { let s = 0; for (let k = 0; k < w.length; k++) s += w[k] * pw[k]; return Math.log(s + 1e-10); });
   const c = []; for (let k = 1; k <= 12; k++) { let s = 0; for (let m = 0; m < 26; m++) s += mel[m] * Math.cos(Math.PI * k * (m + 0.5) / 26); c.push(s); }
@@ -1783,8 +1786,8 @@ function analyse(x, now) {
   trim(now);
 }
 function trim(now) { while (frames.length && now - frames[0].t > 15000) frames.shift(); }
-function printOf(fs) {
-  const v = fs.filter(f => f.v && !f.s); if (v.length < 40) return null;
+function printOf(fs, whileSpeaking = false, min = 40) {
+  const v = fs.filter(f => f.v && (whileSpeaking || !f.s)); if (v.length < min) return null;
   const m = Array(12).fill(0), sd = Array(12).fill(0);
   v.forEach(f => f.c.forEach((x, i) => m[i] += x / v.length));
   v.forEach(f => f.c.forEach((x, i) => sd[i] += (x - m[i]) ** 2 / v.length));
@@ -1875,6 +1878,50 @@ function isEcho(t) {
 }
 window.__isEcho = isEcho;
 var lastSpeaking = 0; setInterval(() => { if (speaking) lastSpeaking = performance.now(); }, 100);
+
+// ---- barge-in (Kyler 2026-12-01): if Kyler starts talking while Ultron is talking, Ultron stops and listens.
+// Ultron's own voice must never trigger it, so a trigger needs ALL of:
+//  - the microphone (echo-cancelled by the browser) gets clearly louder than the leftover echo level it learned in
+//    the first 0.4 s of Ultron's speech (8x the power with a voiceprint, 12x without), and loud enough in absolute terms;
+//  - that stays true for most of half a second (not a syllable peak);
+//  - with a voiceprint saved: the sound matches Kyler's voice (Ultron's own voice does not).
+// A second, slower route uses the recognizer's words: if what it hears while Ultron speaks is mostly NOT what Ultron
+// just said, that's Kyler talking. Only in the new conversation mode (talk2) for now.
+var echoLvl = 0, spokeSince = 0, loudAt = [], bargeCool = 0, bargedAt = -1e9;
+function stopTalking() {
+  runId++; try { speechSynthesis.cancel(); } catch {} stopVoice(); speaking = false; setState("Listening");
+}
+function barge(why) {
+  const now = performance.now(); if (now - bargeCool < 800) return false; bargeCool = now; bargedAt = now;
+  stopTalking(); loudAt = []; echoLvl = 0; spokeSince = 0; lastHeard = now;
+  window.__bargeLog = { why, at: now }; hint("Listening…"); setTimeout(() => hint(""), 1500); return true;
+}
+function bargeFeed(e, voiced, now) {
+  if (!TALK2 || !speaking || muted || enrolling) { echoLvl = 0; spokeSince = 0; loudAt.length = 0; return; }
+  if (!spokeSince) spokeSince = now;
+  const learning = now - spokeSince < 400;
+  const loud = !learning && voiced && echoLvl > 0 && e > 1e-4 && e > echoLvl * (vp && an ? 8 : 12);
+  if (!loud) echoLvl = Math.max(echoLvl * 0.995, e);   // slowly fading peak of what the mic hears of Ultron itself
+  if (!loud) { while (loudAt.length && now - loudAt[0] > 700) loudAt.shift(); return; }
+  loudAt.push(now); while (loudAt.length && now - loudAt[0] > 500) loudAt.shift();
+  if (loudAt.length < 28) return;
+  if (vp && an) {   // is it Kyler's voice? (Ultron's own voice is not)
+    const pr = printOf(frames.filter(f => f.t >= now - 650), true, 20);
+    if (!pr || vdist(pr, vp, vp.scale) > vp.thr * 1.3) { loudAt = []; bargeCool = now - 300; return; }
+  }
+  barge("louder voice");
+}
+// the recognizer heard words while Ultron was talking: if they're mostly not Ultron's own words, it's Kyler
+function bargeWords(t) {
+  if (!TALK2 || !speaking || muted || enrolling) return false;
+  const words = String(t).toLowerCase().match(/[a-z0-9']+/g) || []; if (words.length < 2) return false;
+  const now = performance.now(), recent = saidLog.filter(x => now - x.t < 45000);
+  const novel = words.filter(w => !recent.some(x => x.words.has(w))).length;
+  if (novel < 2 || novel / words.length < 0.5) return false;
+  if (vp && an) { const pr = printOf(frames.filter(f => f.t >= now - 2500), true, 20); if (pr && vdist(pr, vp, vp.scale) > vp.thr * 1.3) return false; }
+  return barge("heard words");
+}
+window.__barge = { feed: bargeFeed, words: bargeWords, get echo() { return echoLvl; }, get at() { return bargedAt; } };
 function heard(t) {
   if (isEcho(t)) { lastHeard = performance.now(); hint("Heard myself, ignored"); setTimeout(() => hint(""), 1500); return; }
   if (!isKyler()) { hint("Not your voice, ignored"); setTimeout(() => hint(""), 2200); return; }
