@@ -1464,7 +1464,9 @@ async function answerClassic(question) {   // the old way, until Kyler switches 
   if (myRun === runId) { speaking = false; setState("Listening"); }
 }
 // Kyler tries the new way on the test copy first (?talk2), then it becomes the default.
-const TALK2 = new URLSearchParams(location.search).has("talk2");
+// Kyler can also switch by voice: "try the new conversation mode" / "go back to the old mode" (remembered on this device).
+const TALK2_KEY = "ultron.talk2";
+const TALK2 = new URLSearchParams(location.search).has("talk2") || (() => { try { return localStorage.getItem(TALK2_KEY) === "1"; } catch { return false; } })();
 // ---- moving panels (?talk2): drag one, or say "move the weather to the left" / "move it up a bit" / "put the panels back".
 // Each panel glides to its spot and stays there, also next time it opens, until Kyler moves it again. ----
 const MOVES_KEY = "ultron.panelMoves.v1";
@@ -1520,7 +1522,18 @@ function moveByVoice(q) {
   targets.forEach(w => panelMoves.moveTo(w, m[4] + (m[6] || "")));
   return true;
 }
-async function answer(question) { return TALK2 ? answerNew(question) : answerClassic(question); }
+const TRY_NEW = /\b(try|switch to|turn on|use) (the )?new (conversation|talking|chat) (mode|version)\b/i, GO_OLD = /\b(go back to|switch (back )?to|use) (the )?old (conversation |talking |chat )?(mode|version)\b/i;
+async function answer(question) {
+  const toNew = TRY_NEW.test(question), toOld = GO_OLD.test(question);
+  if ((toNew && !TALK2) || (toOld && TALK2)) {
+    try { if (toNew) localStorage.setItem(TALK2_KEY, "1"); else localStorage.removeItem(TALK2_KEY); } catch {}
+    const t = toNew ? "Switching to the new conversation mode." : "Going back to the old mode."; const r = ++runId;
+    await speakPiece(t, (i) => caption(t, i, question), r); speaking = false;
+    // reopen with the plain live start (no start-up dial, no waiting); the key stays saved on this device
+    const q = new URLSearchParams(location.search), u = new URL(location.href); u.search = "?live" + (q.has("novid") ? "&novid" : ""); u.hash = ""; location.replace(u.toString()); return;
+  }
+  return TALK2 ? answerNew(question) : answerClassic(question);
+}
 async function answerNew(question) {
   if (muted) { if (UNMUTE.test(question)) setMuted(false); else caption("Muted. Tap the core to unmute me.", 999, question); return; }
   if (UNMUTE.test(question)) { const t = "I'm already listening."; const r = ++runId; await speakPiece(t, (i) => caption(t, i, question), r); speaking = false; return; }

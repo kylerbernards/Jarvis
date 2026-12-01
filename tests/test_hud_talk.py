@@ -13,8 +13,9 @@ def test_ultron_ignores_its_own_voice():
 
 
 def test_new_talking_is_tried_on_the_test_copy_first():
-    assert 'const TALK2 = new URLSearchParams(location.search).has("talk2");' in APP
+    assert 'const TALK2 = new URLSearchParams(location.search).has("talk2") ||' in APP
     assert "return TALK2 ? answerNew(question) : answerClassic(question);" in APP
+    assert 'localStorage.getItem(TALK2_KEY) === "1"' in APP  # or by voice: "try the new conversation mode"
     assert 'fetch("/chat/stream"' in APP
 
 
