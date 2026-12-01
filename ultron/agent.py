@@ -384,6 +384,20 @@ def make_tools(svc: Ultron) -> list:
 
     @beta_tool
     @logged
+    def send_improvements_to_telegram() -> str:
+        """Send every pending improvement idea (full idea and reason) to Kyler's Telegram so they can
+        copy it into their Claude project. Use when Kyler asks to export or send the improvement list."""
+        from . import telegram
+        items = svc.store.improvements("proposed")
+        if not items:
+            return "There are no pending improvements."
+        text = "Ultron improvement proposals\n\n" + "\n\n".join(
+            f"#{i['id']}: {i['idea']}\nWhy: {i['reason']}" for i in items)
+        return f"Sent {len(items)} proposals to Telegram." if telegram.send(svc.settings, svc.store, text) \
+            else "Telegram isn't linked, so I couldn't send them."
+
+    @beta_tool
+    @logged
     def spotify(action: str, query: str = "", kind: str = "track", value: int = 0, device: str = "") -> str:
         """Control Kyler's Spotify (Premium): play music, pause, skip, volume, queue, what's playing, devices.
 
@@ -494,7 +508,7 @@ def make_tools(svc: Ultron) -> list:
         list_email, search_email, read_email, mark_email_read, file_email, draft_email,
         request_send_email, request_delete_email, list_events, add_event, change_event, request_delete_event,
         remember, recall, correct_memory, forget_memory, get_weather, list_pending_approvals,
-        record_lesson, propose_improvement, list_improvements, spotify, canvas,
+        record_lesson, propose_improvement, list_improvements, send_improvements_to_telegram, spotify, canvas,
         notes, message_my_phone, pc,
     ]
 

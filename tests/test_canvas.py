@@ -162,3 +162,8 @@ def test_course_content_is_readable_and_read_only():
     assert cv.files("1")[0]["name"] == "lecture1.pdf"
     assert "No page titled" in cv.ask("page", "1", 0, "nothing here")
     assert api.calls  # only reads: the Canvas client only ever calls GET
+
+
+def test_improvements_export_tool_exists():
+    from ultron import agent
+    assert "send_improvements_to_telegram" in open(agent.__file__).read()
