@@ -73,7 +73,7 @@ def test_smooth_hand_over_from_start_up_to_interface():
     assert 'const LIVE_WAIT = BOOT_QS.has("wait");' in boot and "document.hasFocus()" in boot
     assert "if (!revealed && !SKIP_BOOT) $(\"whiteout\")" in boot  # no dial flashing on the white
     src = (ROOT / "launcher" / "ultron_launcher.py").read_text()
-    assert '"?live&wait&fade=1.0"' in src
+    assert 'f"?live&wait&fade=1.0&at={at}"' in src  # fades in when the dial reaches white, focus or not
     assert "si.wShowWindow = 0  # SW_HIDE" in src
     assert "time.sleep(0.3)  # the interface is white too, so swap while both are white" in src
 

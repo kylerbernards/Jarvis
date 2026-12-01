@@ -877,10 +877,14 @@ const LIVE_AT = LIVE_HOLD - 1.6 + liveNum("hold", 1.6);   // the launcher can as
 const LIVE_WAIT = BOOT_QS.has("wait");
 const SEE_THROUGH_WINDOW = BOOT_QS.has("overlay");
 let shownAt = null;
+// ?live&wait&at=<ms since 1970>: the launcher also says when the dial will reach white (same PC clock), so the
+// fade starts then even if Windows never gives this window the keyboard focus.
+const LIVE_AT_MS = Number(BOOT_QS.get("at")) || 0;
+const LIVE_AT_CLOCK = LIVE_AT_MS ? performance.now() / 1000 + Math.min(Math.max((LIVE_AT_MS - Date.now()) / 1000, 0), 30) : Infinity;
 function liveStart(now) {
   if (!LIVE_WAIT) return LIVE_AT;
   if (shownAt === null && (document.hasFocus() || now > LIVE_HOLD + 25)) shownAt = now;
-  return shownAt === null ? Infinity : shownAt + liveNum("hold", 0.15);
+  return Math.min(LIVE_AT_CLOCK, shownAt === null ? Infinity : shownAt + liveNum("hold", 0.15));
 }
 if (SKIP_BOOT) $("whiteout").style.opacity = 1;
 function frame(nowMs) {

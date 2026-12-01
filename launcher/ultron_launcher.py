@@ -337,6 +337,10 @@ def _edge_windows() -> set[int]:
     return found
 
 
+DIAL_SECONDS = 12.8  # start-up window READY -> dial reaches white is 12.3-12.5 s (launcher.log, 2026-11-30)
+SMOOTH_START_UP = False  # True once recordings show it's reliable; until then only Claude's test start-ups use it
+
+
 def open_interface_smooth(cfg: configparser.SectionProxy, edge: str) -> bool:
     """The see-through dial over the desktop, then the interface (approved by Kyler 2026-11-30).
 
@@ -350,9 +354,9 @@ def open_interface_smooth(cfg: configparser.SectionProxy, edge: str) -> bool:
     user32 = ctypes.windll.user32
     state: dict = {"hwnd": None, "booted": False, "launched": False, "done": threading.Event()}
 
-    def title(hwnd) -> str:
+    def title(hwnd) -> str:  # InternalGetWindowText never waits on a busy Edge (GetWindowText can)
         buf = ctypes.create_unicode_buffer(256)
-        user32.GetWindowTextW(hwnd, buf, 256)
+        user32.InternalGetWindowText(hwnd, buf, 256)
         return buf.value
 
     def launch() -> None:
@@ -361,16 +365,22 @@ def open_interface_smooth(cfg: configparser.SectionProxy, edge: str) -> bool:
             si = subprocess.STARTUPINFO()
             si.dwFlags |= 1  # STARTF_USESHOWWINDOW
             si.wShowWindow = 0  # SW_HIDE
-            subprocess.Popen(interface_command(cfg, edge, "?live&wait&fade=1.0"), startupinfo=si)
+            at = int((time.time() + DIAL_SECONDS) * 1000)  # when the dial will reach white, on this PC's clock
+            subprocess.Popen(interface_command(cfg, edge, f"?live&wait&fade=1.0&at={at}"), startupinfo=si)
             state["launched"] = True
+            hidden: list[float] = []
             t0 = time.monotonic()
             while not state["booted"] and time.monotonic() - t0 < 40:
                 for hwnd in _edge_windows() - before:  # keep Edge's new windows hidden until the dial is done
                     if user32.IsWindowVisible(hwnd):
-                        user32.ShowWindow(hwnd, 0)
+                        user32.ShowWindowAsync(hwnd, 0)  # never wait on a busy Edge, or its pop-ups slip through
+                        hidden.append(round(time.monotonic() - t0, 2))
                     if not state["hwnd"] and title(hwnd).startswith("Ultron"):
                         state["hwnd"] = hwnd
                 time.sleep(0.002)
+            if hidden:
+                LOG.info("Kept %d of Edge's windows hidden during the dial (first at %.2f s, last at %.2f s)",
+                         len(hidden), hidden[0], hidden[-1])
         finally:
             state["done"].set()
 
@@ -419,9 +429,23 @@ def open_interface(cfg: configparser.SectionProxy) -> None:
                 LOG.info("Edge will now remember the microphone for Ultron")
         except Exception as exc:
             LOG.warning("Couldn't save the microphone permission: %s", exc)
-        if (cfg.getboolean("see_through_start_up", fallback=True) and sys.platform == "win32"
+        test = TEST_MODE.exists()
+        if test:
+            TEST_MODE.unlink()
+        smooth = SMOOTH_START_UP or test
+        if (smooth and cfg.getboolean("see_through_start_up", fallback=True) and sys.platform == "win32"
                 and open_interface_smooth(cfg, edge)):
             return
+        if cfg.getboolean("see_through_start_up", fallback=True) and not smooth:  # the start-up as it was before
+            overlay = play_start_up_overlay(cfg, script="boot_overlay_old.py")
+            if overlay:
+                LOG.info("Opening the interface in Edge")
+                subprocess.Popen(interface_command(cfg, edge, "?live"))
+                bring_to_front()
+                time.sleep(1.0)  # the interface holds white for 1.6 s, so swap windows while both are white
+                overlay.kill()
+                LOG.info("Closed the start-up window")
+                return
         LOG.info("Opening the interface in Edge with its own start-up")
         subprocess.Popen(interface_command(cfg, edge))
         bring_to_front()
@@ -527,6 +551,7 @@ def wake_phrase_loop(cfg: configparser.SectionProxy, trigger) -> None:
 
 
 TEST_FILE = HERE / "test_start.txt"
+TEST_MODE = HERE / "test_mode.txt"  # with test_start.txt: Claude's recorded test of the new start-up
 
 
 def test_file_loop(trigger) -> None:
