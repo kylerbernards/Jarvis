@@ -256,7 +256,7 @@ void main(){vec2 p=gl_FragCoord.xy-ctr;vec3 rd=normalize(cf*focal+cr*p.x+cu*p.y)
       if (p.d > c0.d && Math.hypot(p.X - c0.X, p.Y - c0.Y) < R) { n.r = 0; continue; }   // behind the hole
       const hub = isHub(n), base = hub ? 5.5 : 2.2 + Math.min(2.2, n.deg * 0.35), r = base * p.k * 1.25 * n.s * g2, near = nearOf(p);
       n.r = r; n.sx = p.X; n.sy = p.Y; n.near = near;
-      const col = n === focus ? "#ffffff" : hub ? "#ff4a4a" : n.kind === "assignment" ? (n.missing ? "#ffd0a0" : "#ffb070") : (TINT[n.kind] || "#ff6b5a");
+      const col = n === focus ? "#ffffff" : hub ? "#ff4a4a" : n.kind === "trade" && n.pl ? (n.pl === "loss" ? "#ff5a5f" : "#35d49a") : n.kind === "assignment" ? (n.missing ? "#ffd0a0" : "#ffb070") : (TINT[n.kind] || "#ff6b5a");
       ctx.globalAlpha = Math.min(1, n.a * g2 * (0.15 + 0.85 * near) * Math.max(0.45, Math.min(1, 0.55 + p.k * 0.6)));
       ctx.drawImage(sprite(col), p.X - r * 3, p.Y - r * 3, r * 6, r * 6);
       ctx.beginPath(); ctx.arc(p.X, p.Y, Math.max(1.2, r * 0.55), 0, 6.283); ctx.fillStyle = "#fff"; ctx.fill();
