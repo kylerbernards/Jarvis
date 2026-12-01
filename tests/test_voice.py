@@ -67,3 +67,14 @@ def test_routes():
         assert c.post("/hud/api/speak", json={"text": "hi"}, headers=h).status_code == 404
         assert c.post("/hud/api/speak", json={"text": "hi"}).status_code == 401
         assert c.get("/health").json()["voice"] is False
+
+
+def test_check_reports_whether_the_voice_really_works():
+    assert Voice(Settings()).check() is None  # no key: nothing to check
+    good = Voice(Settings(elevenlabs_api_key="k", elevenlabs_speed=0.9), http=fake_http([]))
+    assert good.check() is True and good.last_error == ""
+
+    def refuse(req):
+        return httpx.Response(401, json={"detail": {"message": "missing the permission voices_read"}})
+    bad = Voice(Settings(elevenlabs_api_key="k"), http=httpx.Client(transport=httpx.MockTransport(refuse)))
+    assert bad.check() is False and "voices_read" in bad.last_error

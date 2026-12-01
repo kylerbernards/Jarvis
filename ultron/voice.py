@@ -54,6 +54,18 @@ class Voice:
         self._cache: OrderedDict[str, dict] = OrderedDict()
         self._lock = threading.Lock()
         self.last_error = ""
+        self.ok: bool | None = None  # did a real ElevenLabs call last work? None = not tried yet
+
+    def check(self) -> bool | None:
+        """Make one tiny real clip, so /health shows whether the voice truly works (key, permissions,
+        voice name), not just whether a key is set. Costs a handful of credits."""
+        if not self.configured:
+            return None
+        try:
+            self.speak("Online.")
+        except Exception:
+            return self.ok
+        return self.ok
 
     @property
     def configured(self) -> bool:
@@ -83,11 +95,14 @@ class Voice:
             out = self._speak(text)
         except VoiceError as err:
             self.last_error = str(err)
+            self.ok = False
             raise
         except httpx.HTTPError as err:
             self.last_error = f"Couldn't reach ElevenLabs ({type(err).__name__})"
+            self.ok = False
             raise VoiceError(self.last_error) from err
         self.last_error = ""
+        self.ok = True
         return out
 
     def _speak(self, text: str) -> dict:
