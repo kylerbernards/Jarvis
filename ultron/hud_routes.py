@@ -37,6 +37,7 @@ FILES = {
     "icon-192.png": "image/png",
     "icon-512.png": "image/png",
     "apple-touch-icon.png": "image/png",
+    "brain.js": "text/javascript",
 }
 NO_CACHE = {"Cache-Control": "no-cache"}
 
@@ -163,6 +164,20 @@ def build_hud_router(brain: Brain, require_token: Callable, voice: Voice | None 
         text = await asyncio.to_thread(svc.complete_reminder, uid)
         cache["data"] = None
         return {"text": text}
+
+    # ---- "show me my brain": Kyler's Obsidian notes as a graph -------------------------
+    @router.get("/hud/api/brain", dependencies=[Depends(require_token)])
+    async def brain_graph() -> dict:
+        return await asyncio.to_thread(svc.brain_graph)
+
+    @router.get("/hud/api/brain/note", dependencies=[Depends(require_token)])
+    async def brain_note(path: str) -> dict:
+        from .notes import NoteError
+
+        try:
+            return await asyncio.to_thread(svc.notes.read, path)
+        except NoteError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
 
     @router.get("/hud/{name}", include_in_schema=False)
     def hud_file(name: str) -> FileResponse:

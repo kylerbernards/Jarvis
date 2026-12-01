@@ -175,6 +175,32 @@ class Ultron:
     def recall(self, query: str = "") -> list[dict]:
         return self.store.recall(query)
 
+    # ---- the brain view: everything Ultron knows, as one graph ---------------------------
+
+    def brain_graph(self) -> dict:
+        """Notes from the Obsidian vault plus Ultron's saved memories. More sources (Canvas,
+        calendar, ...) plug in here one at a time; each fails on its own."""
+        g = self.notes.graph() if self.notes.root.exists() else {"nodes": [], "links": []}
+        ids = {n["id"] for n in g["nodes"]}
+        try:
+            facts = self.store.recall("", limit=400)
+        except Exception:
+            facts = []
+        if facts:
+            hub = "mem:"
+            g["nodes"].append({"id": hub, "label": "Ultron's memory", "kind": "folder", "folder": ""})
+            if "Ultron/Memory.md" in ids:
+                g["links"].append({"source": hub, "target": "Ultron/Memory.md"})
+            for topic in sorted({(f.get("topic") or "general").lower() for f in facts}):
+                g["nodes"].append({"id": f"mem:{topic}", "label": f"{topic.capitalize()} memories", "kind": "folder", "folder": "Ultron's memory"})
+                g["links"].append({"source": hub, "target": f"mem:{topic}"})
+            for f in facts:
+                fid, text = f"mem:{f.get('id')}", str(f.get("fact", ""))
+                label = text if len(text) <= 42 else text[:40].rsplit(" ", 1)[0] + "…"
+                g["nodes"].append({"id": fid, "label": label, "kind": "memory", "folder": "Ultron's memory", "text": text})
+                g["links"].append({"source": f"mem:{(f.get('topic') or 'general').lower()}", "target": fid})
+        return g
+
     # ---- Obsidian notes ------------------------------------------------------------
 
     def notes_action(self, action: str, note: str = "", text: str = "", query: str = "") -> str:

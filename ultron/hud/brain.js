@@ -1,0 +1,309 @@
+/* "Show me my brain": Kyler's Obsidian notes as a living graph that takes over the screen.
+   Approved mockup: https://claude.ai/artifact/HW4qDAMoYsKMcdh7wPRKue (Kyler 2026-12-01).
+   Voice: "show me my brain", "show me MATH 241", "read me chain rule", "zoom in/out", "go back",
+   "show me everything", "stop", "close it". Mouse/touch: drag to move, wheel/pinch to zoom, tap a dot.
+   app.html calls window.__brain.handle(question) before its own answers and gives us window.__hud. */
+(() => {
+  "use strict";
+  const D3 = "https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js";
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const OPEN = /\b(show|open|pull up|bring up|display|let me see|take me to|go to)\b[^.?!]*\b(brain|neural map|mind ?map|knowledge graph|notes? (graph|map|web)|graph of my notes|obsidian graph)\b/i;
+  const CLOSE = /\b(close( it| that| this| the brain| my brain)?|exit|hide (it|this|that|the brain|my brain)|leave|that'?s (all|enough)|i'?m (done|good)|go home|back to (normal|home|the interface))\b/i;
+  const BACK = /^(ok(ay)?,? )?(go )?back\b|\bprevious( one)?\b|\bgo back\b/i;
+  const ZIN = /\bzoom(ed)? in\b|\b(closer|bigger)\b/i, ZOUT = /\bzoom(ed)? out\b|\b(further|farther|smaller)\b/i;
+  const ALL = /\b(everything|whole (thing|brain)|all (of )?(it|them|my notes)|overview|full view|reset( the view)?)\b/i;
+  const STOP = /^(ok(ay)?,? )?(stop|stop (reading|talking)|quiet|enough|skip( it)?)\b/i;
+  const PICK = /^(?:.*?\b)?(?:show me|go to|focus on|open|read(?: me)?|pull up|bring up|what'?s in|what is in|what does|tell me about|zoom (?:in )?(?:on|to)|take me to|find|look at)\s+(?:my |the |a )?(.+?)(?:\s+(?:notes?|folder|class|say|says))?[.?!]*$/i;
+
+  let G = null, open = false, sim = null, focus = null, hover = null, history = [], els = null, lastFrame = 0, raf = 0, opened = 0;
+  const cam = { x: 0, y: 0, k: 1 }, goal = { x: 0, y: 0, k: 1 };
+  let W = 0, H = 0, dpr = 1, closing = false;
+
+  // ---------------------------------------------------------------- look
+  const css = `
+  #brain { position: fixed; inset: 0; z-index: 6; opacity: 0; transition: opacity .7s cubic-bezier(.2,.7,.2,1); pointer-events: none; }
+  #brain.on { opacity: 1; pointer-events: auto; }
+  #brain canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+  #brain canvas:active { cursor: grabbing; }
+  #brain .bt { position: absolute; top: calc(52px + env(safe-area-inset-top, 0px)); left: max(16px, env(safe-area-inset-left, 0px));
+    font: 500 11px/1.6 "JetBrains Mono", ui-monospace, Consolas, monospace; letter-spacing: .18em; text-transform: uppercase; color: #8d7f84; pointer-events: none; }
+  #brain .bt i { font-style: normal; color: #ff3030; }
+  #brain .bn { position: absolute; right: max(16px, env(safe-area-inset-right, 0px)); top: calc(230px + env(safe-area-inset-top, 0px));
+    width: min(380px, calc(100vw - 32px)); max-height: calc(100vh - 290px); overflow: auto; box-sizing: border-box;
+    background: rgba(14, 4, 6, .86); border: 1px solid rgba(255, 48, 48, .4); padding: 18px 20px;
+    clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+    transform: translateX(28px); opacity: 0; pointer-events: none;
+    transition: opacity .45s cubic-bezier(.2,.7,.2,1), transform .45s cubic-bezier(.2,.7,.2,1); will-change: transform, opacity; scrollbar-width: thin; }
+  #brain .bn.on { transform: none; opacity: 1; pointer-events: auto; }
+  #brain .bn .p { font: 500 10px "JetBrains Mono", ui-monospace, Consolas, monospace; letter-spacing: .16em; text-transform: uppercase; color: #8d7f84; }
+  #brain .bn h2 { margin: 6px 0 12px; font: 600 22px "Chakra Petch", "Segoe UI", sans-serif; letter-spacing: .04em; color: #f3e9e9; text-wrap: balance; }
+  #brain .bn .sp { display: flex; align-items: center; gap: 8px; font: 500 10px "JetBrains Mono", ui-monospace, Consolas, monospace; letter-spacing: .16em; color: #ff3030; text-transform: uppercase; margin-bottom: 10px; min-height: 12px; }
+  #brain .bn .sp i { width: 8px; height: 8px; border-radius: 50%; background: #ff3030; box-shadow: 0 0 10px #ff3030; animation: brainPulse 1s infinite; }
+  #brain .bn .sp.idle i { animation: none; opacity: .35; box-shadow: none; }
+  @keyframes brainPulse { 50% { opacity: .3; } }
+  #brain .bn .tx p, #brain .bn .tx li { font: 400 14px/1.6 "Chakra Petch", "Segoe UI", sans-serif; color: rgba(243,233,233,.72); margin: 0 0 8px; }
+  #brain .bn .tx ul { padding-left: 18px; margin: 0 0 8px; }
+  #brain .bn .w { transition: color .18s, text-shadow .18s; }
+  #brain .bn .w.done { color: #f3e9e9; }
+  #brain .bn .w.now { color: #fff; text-shadow: 0 0 10px #ff3030; }
+  #brain .bn .lk { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px; }
+  #brain .bn .lk b { font: 500 11px "JetBrains Mono", ui-monospace, Consolas, monospace; color: #ff7a5c; border: 1px solid rgba(255,122,92,.35); padding: 3px 7px; cursor: pointer; }
+  #brain .empty { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; color: #8d7f84;
+    font: 500 13px/1.7 "JetBrains Mono", ui-monospace, Consolas, monospace; letter-spacing: .08em; max-width: calc(100vw - 32px); }
+  .ui .stack, .ui .big, .ui .cap, .ui .chips, .np-dock { transition: opacity .5s cubic-bezier(.2,.7,.2,1); }
+  .ui.brainmode .stack, .ui.brainmode .big, .ui.brainmode .cap, .ui.brainmode .chips, .ui.brainmode ~ .np-dock { opacity: 0 !important; pointer-events: none !important; }
+  @media (max-width: 640px) { #brain .bn { top: auto; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); max-height: 42vh; } }
+  @media (prefers-reduced-motion: reduce) { #brain, #brain .bn { transition: none; } #brain .bn .sp i { animation: none; } }`;
+
+  function build() {
+    if (els) return els;
+    const st = document.createElement("style"); st.textContent = css; document.head.appendChild(st);
+    const root = document.createElement("div"); root.id = "brain"; root.setAttribute("aria-label", "Your notes as a map");
+    root.innerHTML = `<canvas></canvas><div class="bt">Neural map<br><span class="ct"></span><br><i class="md">Overview</i></div><aside class="bn" aria-live="polite"></aside>`;
+    document.body.appendChild(root);
+    els = { root, canvas: root.querySelector("canvas"), ctx: root.querySelector("canvas").getContext("2d"),
+      count: root.querySelector(".ct"), mode: root.querySelector(".md"), panel: root.querySelector(".bn") };
+    wirePointer();
+    addEventListener("resize", size);
+    addEventListener("keydown", (e) => { if (open && e.key === "Escape") close(true); });
+    return els;
+  }
+  function size() { if (!els) return; dpr = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight;
+    els.canvas.width = Math.round(W * dpr); els.canvas.height = Math.round(H * dpr); els.ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
+
+  function loadD3() {
+    if (window.d3 && window.d3.forceSimulation) return Promise.resolve();
+    return new Promise((ok, bad) => { const s = document.createElement("script"); s.src = D3; s.onload = ok; s.onerror = bad; document.head.appendChild(s); });
+  }
+
+  // ---------------------------------------------------------------- data
+  const isHub = (n) => n.kind === "folder" || n.hub;
+  const rad = (n) => (isHub(n) ? 6 : 3) + Math.sqrt(n.deg || 1) * 2.4;
+  async function loadGraph() {
+    const g = await window.__hud.api("/hud/api/brain");
+    const byId = new Map(); g.nodes.forEach(n => { n.deg = 0; n.a = 0; n.s = 0; byId.set(n.id, n); });
+    g.links = g.links.filter(l => byId.has(l.source) && byId.has(l.target));
+    g.links.forEach(l => { byId.get(l.source).deg++; byId.get(l.target).deg++; });
+    g.byId = byId;
+    return g;
+  }
+  function neighbors(n) { const s = new Set([n]); if (!G) return s;
+    G.links.forEach(l => { if (l.source === n) s.add(l.target); if (l.target === n) s.add(l.source); }); return s; }
+
+  // ---------------------------------------------------------------- drawing (eased every frame, the same speed at 60, 120 or 144 Hz)
+  const ease = (rate, dt) => reduce ? 1 : 1 - Math.pow(1 - rate, dt / 16.67);
+  function frame(now) {
+    raf = requestAnimationFrame(frame);
+    const dt = Math.min(64, now - (lastFrame || now)); lastFrame = now;
+    const e = ease(0.085, dt), ea = ease(0.12, dt);
+    cam.x += (goal.x - cam.x) * e; cam.y += (goal.y - cam.y) * e; cam.k += (goal.k - cam.k) * e;
+    const ctx = els.ctx; ctx.clearRect(0, 0, W, H);
+    if (!G) return;
+    const lit = focus ? neighbors(focus) : (hover ? neighbors(hover) : null);
+    const grow = reduce ? 1 : Math.min(1, (now - opened) / 900), g2 = 1 - Math.pow(1 - grow, 3);   // nodes bloom out on open
+    for (const n of G.nodes) { n.a += ((lit && !lit.has(n) ? 0.16 : 1) - n.a) * ea; n.s += ((n === focus ? 1.5 : n === hover ? 1.2 : 1) - n.s) * ea; }
+    ctx.save(); ctx.translate(W / 2, H / 2); ctx.scale(cam.k, cam.k); ctx.translate(-cam.x, -cam.y);
+    const sk = 1 / Math.sqrt(cam.k), t = now / 1000;
+    for (const l of G.links) {
+      const a = Math.min(l.source.a, l.target.a), on = lit && lit.has(l.source) && lit.has(l.target);
+      ctx.globalAlpha = g2 * (on ? 0.8 : 0.24 * a + 0.04);
+      ctx.strokeStyle = on ? "#ff463c" : "#ff3030"; ctx.lineWidth = (on ? 1.4 : 0.8) * sk;
+      ctx.beginPath(); ctx.moveTo(l.source.x * g2, l.source.y * g2); ctx.lineTo(l.target.x * g2, l.target.y * g2); ctx.stroke();
+      if (on && !reduce) { const p = (t * 0.6 + (l.index % 5) / 5) % 1;
+        ctx.globalAlpha = g2; ctx.fillStyle = "#ffb3a0"; ctx.beginPath();
+        ctx.arc((l.source.x + (l.target.x - l.source.x) * p) * g2, (l.source.y + (l.target.y - l.source.y) * p) * g2, 1.6 * sk, 0, 6.283); ctx.fill(); }
+    }
+    ctx.globalAlpha = 1;
+    for (const n of G.nodes) {
+      const hub = isHub(n), r = rad(n) * n.s * g2, a = n.a * g2;
+      ctx.globalAlpha = a; ctx.shadowColor = "#ff3030"; ctx.shadowBlur = n === focus ? 28 : hub ? 16 : 8;
+      ctx.fillStyle = n === focus ? "#ffffff" : hub ? "#ff4a4a" : n.kind === "memory" ? "#ff9a7a" : "#ff6b5a";
+      ctx.beginPath(); ctx.arc(n.x * g2, n.y * g2, r, 0, 6.283); ctx.fill(); ctx.shadowBlur = 0;
+      if (a > 0.4 && (hub || cam.k > 0.95 || (lit && lit.has(n)) || G.nodes.length < 40)) {
+        ctx.font = `${hub ? 600 : 500} ${(hub ? 13 : 11) * sk}px "Chakra Petch", "Segoe UI", sans-serif`; ctx.textAlign = "center";
+        ctx.fillStyle = n === focus ? "#ffffff" : hub ? "#f3e9e9" : "rgba(243,233,233,.78)";
+        ctx.fillText(n.label, n.x * g2, n.y * g2 + r + 13 * sk);
+      }
+    }
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+
+  // ---------------------------------------------------------------- camera
+  function overview() {
+    focus = null; if (!G || !G.nodes.length) return;
+    const xs = G.nodes.map(n => n.x), ys = G.nodes.map(n => n.y);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    goal.x = (x0 + x1) / 2; goal.y = (y0 + y1) / 2;
+    goal.k = Math.max(0.25, Math.min((W - 120) / (x1 - x0 + 140), (H - 220) / (y1 - y0 + 120), 2.2));
+    els.mode.textContent = "Overview";
+  }
+  function focusOn(n, withPanel) {
+    if (focus && focus !== n) history.push(focus);
+    focus = n; goal.k = Math.max(goal.k, n.kind === "folder" ? 1.6 : 2.1);
+    const side = withPanel && W > 640 ? (Math.min(380, W - 32) / 2 + 12) / goal.k : 0;   // keep the dot clear of the reading panel
+    goal.x = n.x + side; goal.y = n.y; els.mode.textContent = n.label;
+  }
+
+  // ---------------------------------------------------------------- the reading panel
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const plain = (s) => String(s).replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g, (_, a, b) => b || a.split("/").pop())
+    .replace(/[*_`>#]+/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\s+/g, " ").trim();
+  let spoken = null;   // { text, words: [{el, end}] }
+  function hidePanel() { els.panel.classList.remove("on"); spoken = null; }
+  function showPanel(n, paras, linked) {
+    // every word is its own span with its position in the spoken text, so it lights up as Ultron says it
+    let text = "", words = [], html = "";
+    paras.forEach(p => { const isLi = p.li; let h = "";
+      for (const m of p.t.matchAll(/\S+|\s+/g)) { if (/\S/.test(m[0])) { text += m[0]; words.push(text.length); h += `<span class="w">${esc(m[0])}</span>`; } else { text += " "; h += " "; } }
+      text += " "; html += isLi ? `<ul><li>${h}</li></ul>` : `<p>${h}</p>`; });
+    const path = n.kind === "memory" ? "Ultron's memory" : n.kind === "folder" ? (n.folder ? n.folder + " / " : "") + "Folder" : (n.folder || "Notes");
+    els.panel.innerHTML = `<div class="p">${esc(path.replace(/\//g, " / "))}</div><h2>${esc(n.label)}</h2><div class="sp idle"><i></i><span>Ready</span></div><div class="tx">${html}</div>`
+      + (linked.length ? `<div class="lk">${linked.map(x => `<b data-id="${esc(x.id)}">${esc(x.label)}</b>`).join("")}</div>` : "");
+    els.panel.querySelectorAll(".lk b").forEach(b => b.addEventListener("click", () => { const m = G.byId.get(b.dataset.id); if (m) select(m, false); }));
+    els.panel.scrollTop = 0; els.panel.classList.add("on");
+    const spans = [...els.panel.querySelectorAll(".w")];
+    spoken = { text: text.trim(), words: spans.map((el, i) => ({ el, end: words[i] })) };
+    return spoken;
+  }
+  function onWord(sp, i) {
+    if (spoken !== sp) return; let cur = null;
+    for (const w of sp.words) { if (w.end <= i) w.el.className = "w done"; else { if (!cur) cur = w; w.el.className = "w"; } }
+    if (cur && i < sp.text.length) { cur.el.className = "w now"; const r = cur.el.getBoundingClientRect(), pr = els.panel.getBoundingClientRect();
+      if (r.bottom > pr.bottom - 20 || r.top < pr.top) els.panel.scrollTo({ top: els.panel.scrollTop + r.top - pr.top - 60, behavior: reduce ? "auto" : "smooth" }); }
+  }
+  function speakingBadge(on, label) { const b = els.panel.querySelector(".sp"); if (!b) return; b.classList.toggle("idle", !on); b.lastChild.textContent = label; }
+
+  async function notePanel(n) {
+    if (n.kind === "folder") {
+      const kids = [...neighbors(n)].filter(x => x !== n);
+      const notes = kids.filter(k => k.kind === "note"), subs = kids.filter(k => k.kind === "folder");
+      const paras = [{ t: `${n.label} has ${notes.length} note${notes.length === 1 ? "" : "s"}${subs.length ? ` and ${subs.length} folder${subs.length === 1 ? "" : "s"}` : ""}.` }];
+      if (notes.length) paras.push({ t: notes.slice(0, 12).map(k => k.label).join(", ") + (notes.length > 12 ? `, and ${notes.length - 12} more.` : ".") });
+      return showPanel(n, paras, [...subs, ...notes].slice(0, 16));
+    }
+    let r; if (n.kind === "memory") r = { text: n.text || n.label };
+    else { try { r = await window.__hud.api("/hud/api/brain/note?path=" + encodeURIComponent(n.id)); } catch { r = { text: "" }; } }
+    const lines = String(r.text || "").replace(/\r/g, "").split("\n").map(s => s.trim()).filter(s => s && !/^---$/.test(s));
+    const paras = []; let budget = 900;
+    for (const line of lines) { const li = /^[-*+]\s+|^\d+[.)]\s+/.test(line), t = plain(line.replace(/^[-*+]\s+|^\d+[.)]\s+/, ""));
+      if (!t || /^#/.test(line) && t.toLowerCase() === n.label.toLowerCase()) continue;
+      if (budget - t.length < 0 && paras.length) { paras.push({ t: "There's more in the note." }); break; }
+      paras.push({ t, li }); budget -= t.length; }
+    if (!paras.length) paras.push({ t: "This note is empty." });
+    const linked = [...neighbors(n)].filter(x => x !== n);
+    return showPanel(n, paras, linked);
+  }
+
+  // ---------------------------------------------------------------- actions
+  async function say(text, sp) {
+    const hud = window.__hud, run = hud.newRun();
+    if (sp) speakingBadge(true, "Ultron is reading");
+    await hud.speak(text, (i) => { if (sp) onWord(sp, i); }, run);
+    if (sp && spoken === sp) speakingBadge(false, run === hud.run ? "Done reading" : "Stopped");
+    if (run === hud.run) hud.done();
+  }
+  async function select(n, read) {
+    focusOn(n, true); const sp = await notePanel(n);
+    if (read) await say(sp.text, sp);
+  }
+  function match(name) {
+    if (!G) return null; const q = name.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim(); if (!q) return null;
+    const squash = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
+    const qs = squash(q), words = q.split(" ").filter(w => w.length > 1);
+    let best = null, bs = 0;
+    for (const n of G.nodes) { const l = n.label.toLowerCase(), ls = squash(n.label); let s = 0;
+      if (ls === qs) s = 100; else if (ls.startsWith(qs) || qs.startsWith(ls) && ls.length > 2) s = 60; else if (ls.includes(qs)) s = 45;
+      else { const lw = l.split(/[^a-z0-9]+/); s = words.filter(w => lw.includes(w)).length * 12 + words.filter(w => ls.includes(w)).length * 4; }
+      if (n.kind === "folder" || n.hub) s += 1;
+      if (String(n.id).startsWith("mem:")) s -= 2;   // "show me school" means the School folder, not the memory topic
+      if (s > bs) { bs = s; best = n; } }
+    return bs >= 12 ? best : null;
+  }
+
+  async function openBrain(question) {
+    build(); size();
+    const hud = window.__hud; hud.newRun(); hud.setState("Thinking");
+    try { await loadD3(); G = await loadGraph(); }
+    catch { G = null; const t = "I couldn't load your notes just now."; await say(t); return; }
+    focus = null; hover = null; history = []; closing = false;
+    els.count.textContent = `${G.nodes.length} notes · ${G.links.length} links`.replace(/^1 notes/, "1 note");
+    els.root.querySelector(".empty")?.remove();
+    if (sim) sim.stop();
+    sim = d3.forceSimulation(G.nodes)
+      .force("link", d3.forceLink(G.links).id(d => d.id).distance(l => 40 + 6 * Math.min(6, Math.max(l.source.deg || 1, l.target.deg || 1))).strength(0.5))
+      .force("charge", d3.forceManyBody().strength(G.nodes.length > 300 ? -110 : -240))
+      .force("x", d3.forceX(0).strength(0.035)).force("y", d3.forceY(0).strength(0.035 * Math.max(1, W / Math.max(1, H)) * 1.6))   // spread wide, like the screen
+      .force("center", d3.forceCenter(0, 0)).force("collide", d3.forceCollide(d => rad(d) + 12).strength(0.9))
+      .alphaDecay(0.03).stop();
+    sim.tick(Math.min(300, 120 + G.nodes.length));   // settle off-screen, so it opens calm, not wobbling
+    hud.clearPanels(); hud.closeBig(); hidePanel();
+    open = true; window.__brainOpen = true;
+    document.querySelector(".ui")?.classList.add("brainmode");
+    overview(); cam.x = goal.x; cam.y = goal.y; cam.k = goal.k * 0.7;   // glide in from a little further out
+    opened = performance.now(); lastFrame = 0;
+    if (!raf) raf = requestAnimationFrame(frame);
+    requestAnimationFrame(() => els.root.classList.add("on"));
+    if (!G.nodes.length) { const e = document.createElement("div"); e.className = "empty";
+      e.textContent = "No notes yet. Ask me to save one, or write one in Obsidian."; els.root.appendChild(e); }
+    const target = (question.match(PICK) || [])[1], n = target && !OPEN.test(target) ? match(target) : null;
+    if (n) { await wait(450); return select(n, true); }
+    const folders = G.nodes.filter(x => x.kind === "folder" && !x.folder).map(x => x.label);
+    const notes = G.nodes.filter(x => x.kind === "note").length;
+    await say(notes ? `Here's your brain. ${notes} note${notes === 1 ? "" : "s"} and ${G.links.length} connection${G.links.length === 1 ? "" : "s"}${folders.length ? `, across ${folders.slice(0, 4).join(", ")}` : ""}.` : "Your brain is empty so far. Ask me to save a note and it'll start growing.");
+  }
+  function close(silent) {
+    if (!open || closing) return; closing = true;
+    window.__hud.newRun(); window.__hud.done(); hidePanel();
+    els.root.classList.remove("on"); window.__brainOpen = false;     // the core glides home while the map fades
+    document.querySelector(".ui")?.classList.remove("brainmode");
+    setTimeout(() => { if (closing) { open = false; closing = false; cancelAnimationFrame(raf); raf = 0; if (sim) sim.stop(); } }, reduce ? 0 : 720);
+    if (!silent) say("Closed.");
+  }
+  const wait = (ms) => new Promise(r => setTimeout(r, ms));
+
+  // the one entry point app.html calls before answering anything
+  async function handle(q) {
+    q = String(q || "").trim(); if (!q) return false;
+    if (!open || closing) { if (OPEN.test(q)) { await openBrain(q); return true; } return false; }
+    if (CLOSE.test(q) && !/\bnote\b/i.test(q)) { close(false); return true; }
+    if (STOP.test(q)) { window.__hud.newRun(); window.__hud.done(); if (spoken) speakingBadge(false, "Stopped"); return true; }
+    if (OPEN.test(q) || ALL.test(q)) { hidePanel(); overview(); await say("Everything."); return true; }
+    if (BACK.test(q)) { const prev = history.pop(); if (prev) { focus = null; focusOn(prev, true); history.pop(); await notePanel(prev); } else { hidePanel(); overview(); } window.__hud.newRun(); window.__hud.done(); return true; }
+    if (ZIN.test(q) && !/\bon\b|\bto\b/i.test(q)) { goal.k = Math.min(5, goal.k * 1.6); return true; }
+    if (ZOUT.test(q)) { goal.k = Math.max(0.2, goal.k / 1.6); return true; }
+    const target = (q.match(PICK) || [])[1], n = target ? match(target) : null;
+    if (n) { await select(n, n.kind === "note" || /\bread\b/i.test(q) || true); return true; }
+    // anything else ("quiz me on this", "summarize it"): Ultron's brain answers, knowing what's on screen
+    const ctx = focus ? `(Kyler is looking at "${focus.id}" in the brain view of their Obsidian notes.) ` : "(Kyler is looking at the brain view of their Obsidian notes.) ";
+    const hud = window.__hud; hud.setState("Thinking"); let text;
+    try { text = await hud.fallback(ctx + q); } catch { text = "Sorry, I couldn't reach my brain just now."; }
+    await say(text); return true;
+  }
+
+  // ---------------------------------------------------------------- mouse and touch
+  function wirePointer() {
+    const c = els.canvas, pts = new Map(); let drag = null, pinch = null;
+    const toWorld = (px, py) => ({ x: (px - W / 2) / cam.k + cam.x, y: (py - H / 2) / cam.k + cam.y });
+    const hit = (px, py) => { if (!G) return null; const p = toWorld(px, py); let best = null, bd = 1e9;
+      for (const n of G.nodes) { const d = Math.hypot(n.x - p.x, n.y - p.y); if (d < rad(n) + 8 / cam.k && d < bd) { bd = d; best = n; } } return best; };
+    c.addEventListener("pointerdown", (e) => { e.stopPropagation(); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); c.setPointerCapture(e.pointerId);
+      if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), k: goal.k }; drag = null; }
+      else drag = { x: e.clientX, y: e.clientY, gx: goal.x, gy: goal.y, moved: false }; });
+    c.addEventListener("pointermove", (e) => {
+      if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && pts.size === 2) { const [a, b] = [...pts.values()]; goal.k = Math.max(0.2, Math.min(5, pinch.k * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d)); return; }
+      if (drag) { const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.hypot(dx, dy) > 4) drag.moved = true;
+        if (drag.moved) { goal.x = drag.gx - dx / cam.k; goal.y = drag.gy - dy / cam.k; } }
+      else { hover = hit(e.clientX, e.clientY); c.style.cursor = hover ? "pointer" : "grab"; } });
+    const up = (e) => { e.stopPropagation(); pts.delete(e.pointerId); if (pts.size < 2) pinch = null;
+      if (drag && !drag.moved) { const n = hit(e.clientX, e.clientY); if (n) select(n, false); else if (focus) { focus = null; hidePanel(); els.mode.textContent = "Overview"; } }
+      drag = null; };
+    c.addEventListener("pointerup", up); c.addEventListener("pointercancel", up);
+    c.addEventListener("wheel", (e) => { e.preventDefault(); goal.k = Math.max(0.2, Math.min(5, goal.k * (e.deltaY < 0 ? 1.15 : 1 / 1.15))); }, { passive: false });
+    els.panel.addEventListener("pointerdown", (e) => e.stopPropagation());
+    els.panel.addEventListener("pointerup", (e) => e.stopPropagation());
+  }
+
+  window.__brain = { handle, open: (q) => openBrain(q || "show me my brain"), close: () => close(true), get isOpen() { return open; },
+    _match: (s) => match(s)?.label || null };   // _match is used by tests
+})();

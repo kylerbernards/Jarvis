@@ -110,3 +110,52 @@ def test_notes_status_counts(tmp_path):
     n = Notes(settings)
     n.ensure()
     assert n.status() == {"ready": True, "notes": 1}
+
+
+# ---- "show me my brain" (approved mockup 2026-12-01) ----
+
+def test_graph_links_folders_and_wikilinks(tmp_path):
+    _, svc = make(tmp_path)
+    svc.notes_action("create", "School/MATH 241/MATH 241", "Covers [[Chain rule]].")
+    svc.notes_action("create", "School/MATH 241/Chain rule", "f(g(x))")
+    g = svc.notes.graph()
+    ids = {n["id"] for n in g["nodes"]}
+    assert "School/MATH 241/" not in ids  # the folder note is the folder's single hub
+    pairs = {(l["source"], l["target"]) for l in g["links"]}
+    assert ("School/MATH 241/Chain rule.md", "School/MATH 241/MATH 241.md") in pairs
+    assert ("School/", "School/MATH 241/MATH 241.md") in pairs
+
+
+def test_new_notes_get_linked_to_related_notes(tmp_path):
+    _, svc = make(tmp_path)
+    svc.notes_action("create", "School/MATH 241/Derivatives", "Rates of change and slopes.")
+    svc.notes_action("create", "School/MATH 241/Chain rule", "A rule for derivatives of nested functions.")
+    text = json.loads(svc.notes_action("read", "Chain rule"))["text"]
+    assert "Related: [[Derivatives]]" in text
+    svc.notes_action("create", "Has links", "Already points at [[Derivatives]].")
+    assert "Related:" not in json.loads(svc.notes_action("read", "Has links"))["text"]
+
+
+def test_brain_graph_includes_memories_and_api(tmp_path):
+    settings, svc = make(tmp_path)
+    svc.notes.ensure()
+    svc.remember("food", "Kyler loves Thai food")
+    g = svc.brain_graph()
+    labels = {n["label"] for n in g["nodes"]}
+    assert {"Ultron's memory", "Food memories", "Kyler loves Thai food", "About me"} <= labels
+    with TestClient(create_app(settings, svc, Brain(svc))) as c:
+        assert c.get("/hud/api/brain").status_code == 401
+        h = {"Authorization": f"Bearer {TOKEN}"}
+        assert len(c.get("/hud/api/brain", headers=h).json()["nodes"]) == len(g["nodes"])
+        assert c.get("/hud/api/brain/note", params={"path": "About me.md"}, headers=h).json()["note"] == "About me.md"
+        assert c.get("/hud/api/brain/note", params={"path": "../ultron.db"}, headers=h).status_code == 404
+        js = c.get("/hud/brain.js")
+        assert js.status_code == 200 and "window.__brain" in js.text
+
+
+def test_interface_hands_questions_to_the_brain_view():
+    from pathlib import Path
+    app = (Path(__file__).resolve().parents[1] / "ultron" / "hud" / "app.html").read_text()
+    assert '<script src="/hud/brain.js" defer></script>' in app
+    assert "if (window.__brain && await window.__brain.handle(question)) return;" in app
+    assert "(bigOpen || window.__brainOpen) ? cornerR() : stageR()" in app
