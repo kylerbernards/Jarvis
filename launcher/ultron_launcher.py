@@ -169,7 +169,8 @@ def interface_command(cfg: configparser.SectionProxy, edge: str, query: str = ""
     url = hud_url(cfg, query)
     profile = hud_profile()
     return [edge, f"--app={url}", "--start-fullscreen", f"--user-data-dir={profile}",
-            "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check"]
+            "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check",
+            "--force-dark-mode"]  # an empty window is dark while it loads, never a white flash
 
 
 def _is_ultron_window(hwnd, title: str = "Ultron") -> bool:
@@ -311,9 +312,12 @@ def open_interface(cfg: configparser.SectionProxy) -> None:
             LOG.warning("Couldn't save the microphone permission: %s", exc)
         overlay = play_start_up_overlay(cfg) if cfg.getboolean("see_through_start_up", fallback=True) else None
         subprocess.Popen(interface_command(cfg, edge, "?live" if overlay else ""))
-        bring_to_front()
+        # The page is titled "Loading Ultron" until it has drawn its first (white) frame, then "Ultron",
+        # so this only returns once the interface is really on screen behind the start-up window.
+        if not bring_to_front(wait=25):
+            LOG.warning("Ultron's window didn't appear in time")
         if overlay:
-            time.sleep(1.0)  # the interface holds white for 1.6 s, so swap windows while both are white
+            time.sleep(0.3)  # both windows are white now: swap them
             overlay.kill()
         return
     import webbrowser

@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script>/* opened after the see-through start-up: start on the same white it ended on, before anything else paints */
-if (/[?&]live(&|$)/.test(location.search)) document.documentElement.classList.add("boot-live");</script>
+if (/[?&]live(&|$)/.test(location.search)) { document.documentElement.classList.add("boot-live"); document.title = "Loading Ultron"; }</script>
 <style>
   .boot-live, .boot-live body { background: #fff !important; }
   .boot-live .whiteout { opacity: 1; }
@@ -864,7 +864,9 @@ function greeting() {
 
 // On the PC the start-up plays in its own see-through window (?bootonly) and the interface opens after it (?live).
 const BOOT_QS = new URLSearchParams(location.search), BOOT_ONLY = BOOT_QS.has("bootonly"), SKIP_BOOT = BOOT_QS.has("live");
-const LIVE_HOLD = performance.now() / 1000 + 1.6;   // stay white while the start-up window hands over, then fade in
+// The launcher keeps the start-up window on top until this page has drawn its first frame (it waits for the
+// window title to become "Ultron"), so the swap is white-to-white. Then a short hold and the fade in.
+let LIVE_HOLD = Infinity, liveReady = false;
 if (SKIP_BOOT) $("whiteout").style.opacity = 1;
 function frame(nowMs) {
   const now = nowMs / 1000, dt = Math.min(now - last, 0.05), t = now - t0; last = now;
@@ -967,11 +969,12 @@ function frame(nowMs) {
     revealed = true; goLive(); $("ui").hidden = false; document.documentElement.classList.remove("boot-live");
     mode = "interface"; renderPass.scene = burstScene; renderPass.camera = burstCam; layoutBurst();   // approved by Kyler 2026-11-30
     setTimeout(() => window.__online && window.__online(), 700);
-    const w = $("whiteout"), fade = SKIP_BOOT ? 1.4 : 0.9; w.style.transition = `opacity ${fade}s ease-out`; requestAnimationFrame(() => { w.style.opacity = 0; });
+    const w = $("whiteout"), fade = SKIP_BOOT ? 1.0 : 0.9; w.style.transition = `opacity ${fade}s ease-out`; requestAnimationFrame(() => { w.style.opacity = 0; });
     setTimeout(() => { w.style.transition = ""; }, fade * 1000 + 50);
   }
 
   composer.render();
+  if (SKIP_BOOT && !liveReady) { liveReady = true; LIVE_HOLD = now + 0.7; requestAnimationFrame(() => { document.title = "Ultron"; }); }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
