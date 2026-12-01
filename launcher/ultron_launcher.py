@@ -95,10 +95,14 @@ def find_edge() -> str | None:
     return shutil.which("msedge")
 
 
-def interface_command(cfg: configparser.SectionProxy, edge: str) -> list[str]:
-    """Edge in app mode, full screen, with its own profile so the voice can start without a click.
-    The key travels after '#', so it never leaves this PC; the page saves it and hides it."""
-    url = cfg["server_url"].rstrip("/") + "/hud#key=" + quote(cfg["token"], safe="")
+def hud_url(cfg: configparser.SectionProxy, query: str = "") -> str:
+    """The key travels after '#', so it never leaves this PC; the page saves it and hides it."""
+    return cfg["server_url"].rstrip("/") + "/hud" + query + "#key=" + quote(cfg["token"], safe="")
+
+
+def interface_command(cfg: configparser.SectionProxy, edge: str, query: str = "") -> list[str]:
+    """Edge in app mode, full screen, with its own profile so the voice can start without a click."""
+    url = hud_url(cfg, query)
     profile = os.path.expandvars(r"%LOCALAPPDATA%\UltronHUD")
     return [edge, f"--app={url}", "--start-fullscreen", f"--user-data-dir={profile}",
             "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check"]
@@ -193,6 +197,41 @@ def bring_to_front(title: str = "Ultron", wait: float = 15.0) -> bool:
     return False
 
 
+def play_start_up_overlay(cfg: configparser.SectionProxy) -> subprocess.Popen | None:
+    """Plays the start-up dial in a see-through window over the desktop (boot_overlay.py).
+    Returns the still-open overlay once the dial has flown in (screen white), or None if it couldn't run."""
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    exe = str(pythonw if pythonw.exists() else sys.executable)
+    try:
+        proc = subprocess.Popen([exe, str(HERE / "boot_overlay.py"), hud_url(cfg, "?overlay&bootonly")],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception as exc:
+        LOG.warning("See-through start-up unavailable: %s", exc)
+        return None
+    result: dict[str, bool] = {}
+
+    def read() -> None:
+        for line in proc.stdout:  # type: ignore[union-attr]
+            line = line.strip()
+            if line in ("READY", "BOOTED"):
+                result[line] = True
+                if line == "BOOTED":
+                    return
+            elif line:
+                LOG.warning("Start-up window: %s", line)
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    reader.join(timeout=40)
+    if result.get("BOOTED"):
+        return proc
+    LOG.warning("See-through start-up didn't finish (%s); opening the interface with its own start-up",
+                "it never appeared" if not result.get("READY") else "timed out")
+    proc.kill()
+    return None
+
+
 def open_interface(cfg: configparser.SectionProxy) -> None:
     if ultron_window_open():  # Edge keeps running after its window closes, so look for the window itself
         LOG.info("Ultron is already open; bringing it to the front")
@@ -200,12 +239,16 @@ def open_interface(cfg: configparser.SectionProxy) -> None:
         return
     edge = find_edge()
     if edge:
-        subprocess.Popen(interface_command(cfg, edge))
+        overlay = play_start_up_overlay(cfg) if cfg.getboolean("see_through_start_up", fallback=True) else None
+        subprocess.Popen(interface_command(cfg, edge, "?live" if overlay else ""))
         bring_to_front()
+        if overlay:
+            time.sleep(0.6)  # let the interface paint its white frame before the overlay goes
+            overlay.kill()
         return
     import webbrowser
 
-    webbrowser.open(cfg["server_url"].rstrip("/") + "/hud#key=" + quote(cfg["token"], safe=""))
+    webbrowser.open(hud_url(cfg))
 
 
 def start_up(cfg: configparser.SectionProxy, busy: threading.Event) -> None:

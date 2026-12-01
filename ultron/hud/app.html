@@ -38,7 +38,7 @@
   .corner.tl { top: calc(14px + env(safe-area-inset-top, 0px)); left: max(16px, env(safe-area-inset-left, 0px)); }
   .corner.tr { top: calc(14px + env(safe-area-inset-top, 0px)); right: max(16px, env(safe-area-inset-right, 0px)); text-align: right; }
   .corner b { color: var(--glow); font-weight: 500; }
-  .caption { position: fixed; left: 0; right: 0; bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  .caption { position: fixed; left: 0; right: 0; top: 69vh;   /* sits just under the (smaller) dial */
     padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
     display: grid; justify-items: center; gap: 8px; text-align: center; pointer-events: none; }
   .name { font-weight: 600; font-size: clamp(22px, 4.2vw, 40px); letter-spacing: .55em; margin-right: -.55em; color: var(--text);
@@ -821,14 +821,14 @@ let mode = "boot";
 
 // ---------- layout ----------
 const camBase = new THREE.Vector3(), lookAt = new THREE.Vector3();
-const DIVE_AFTER = 3, DIVE_SECONDS = 1.8;
+const DIVE_AFTER = 3, DIVE_SECONDS = 1.8, BOOT_SHRINK = 1.8;
 function resize() {
   const w = innerWidth, h = innerHeight, aspect = w / h;
   renderer.setSize(w, h, false); composer.setSize(w, h); bloom.setSize(w, h); bloom.radius = w < 600 ? 0.3 : 0.5;
   camera.aspect = aspect;
   const fit = (innerWidth < 600 ? 10.6 : 12.4) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   const lift = innerWidth < 600 ? 1.2 : 1.9;
-  camBase.set(0, -lift, fit / Math.min(1, aspect) + 2);
+  camBase.set(0, -lift, (fit / Math.min(1, aspect) + 2) * BOOT_SHRINK);   // Kyler: smaller start-up dial
   camera.position.copy(camBase);
   camera.lookAt(0, -lift, 0);
   camera.updateProjectionMatrix();
@@ -853,8 +853,15 @@ function greeting() {
   return h >= 4 && h < 12 ? "Good morning, Kyler" : h < 17 ? "Good afternoon, Kyler" : "Good evening, Kyler";
 }
 
+// On the PC the start-up plays in its own see-through window (?bootonly) and the interface opens after it (?live).
+const BOOT_QS = new URLSearchParams(location.search), BOOT_ONLY = BOOT_QS.has("bootonly"), SKIP_BOOT = BOOT_QS.has("live");
+if (SKIP_BOOT) $("whiteout").style.opacity = 1;
 function frame(nowMs) {
   const now = nowMs / 1000, dt = Math.min(now - last, 0.05), t = now - t0; last = now;
+  if (SKIP_BOOT && !revealed && onlineAt === null) {
+    onlineAt = now - DIVE_AFTER - DIVE_SECONDS;
+    settleFrom = [...gyros, tumbleA, tumbleB].map(g => ({ x: wrap(g.rotation.x), y: wrap(g.rotation.y) }));
+  }
   if (LAB && !revealed) { revealed = true; goLive(); $("ui").hidden = false; $("whiteout").style.opacity = 0; mode = "interface"; renderPass.scene = burstScene; renderPass.camera = burstCam; layoutBurst(); }
   if (mode === "interface") { if (!window.__frozen) burstFrame(now, dt); else composer.render(); requestAnimationFrame(frame); return; }
   const speed = reduceMotion ? 0.35 : 1;
@@ -940,6 +947,11 @@ function frame(nowMs) {
     if (!revealed) $("whiteout").style.opacity = Math.max(0, (dive - 0.55) / 0.45).toFixed(3);
   } else if (camera.position.distanceToSquared(camBase) > 1e-6) {
     camera.position.copy(camBase); camera.lookAt(0, camBase.y, 0);
+  }
+  if (dive >= 1 && !revealed && BOOT_ONLY) {   // hand over to the interface window, staying white until it covers us
+    revealed = true; $("whiteout").style.opacity = 1; composer.render();
+    try { window.pywebview && window.pywebview.api.booted(); } catch {}
+    return;
   }
   if (dive >= 1 && !revealed) {
     revealed = true; goLive(); $("ui").hidden = false;
