@@ -270,3 +270,19 @@ def test_handle_reports_errors_instead_of_crashing(home):
     assert not ok and "couldn't find" in text
     ok, text = handle(pc, {"action": "lock", "args": {}})  # no Windows here: fails safely
     assert not ok
+
+
+def test_launcher_starts_pc_control_and_survives_failures(monkeypatch):
+    import ultron_launcher
+
+    started = []
+    monkeypatch.setattr(pc_control, "start", lambda url, token: started.append((url, token)))
+    cfg = {"server_url": "https://ultron.test", "token": TOKEN}
+    assert ultron_launcher.start_pc_control(cfg)
+    assert started == [("https://ultron.test", TOKEN)]
+
+    def broken(url, token):
+        raise RuntimeError("no network")
+
+    monkeypatch.setattr(pc_control, "start", broken)
+    assert ultron_launcher.start_pc_control(cfg) is False
