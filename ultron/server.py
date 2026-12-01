@@ -12,6 +12,7 @@ Endpoints
   POST /improvements/review    run the self-review now                         [token]
   POST /sms                    Twilio webhook for texts from Kyler's phone     [Twilio signature]
   GET  /sms/consent            public page carriers read when the number is registered
+  POST /telegram               Telegram webhook for messages from Kyler       [Telegram secret header]
   GET  /privacy /terms         public Privacy Policy and Terms carriers require
   /mcp/                        the iCloud bridge for the Claude app (MCP)       [OAuth sign-in]
   /mcp/<ULTRON_TOKEN>/         same bridge, key in the link (for other tools)
@@ -41,7 +42,7 @@ from .oauth import OAuth, RequireBearer, build_router
 from .config import Settings, load_settings
 from .services import Ultron
 from .store import Store
-from . import improve, watchers
+from . import improve, telegram, watchers
 
 WATCH_INTERVAL_SECONDS = 600
 REFLECT_INTERVAL_SECONDS = 24 * 3600
@@ -140,7 +141,7 @@ calendar, and replies to the owner's texts.</li>
 </body></html>"""
 
 
-def handle_owner_text(brain: Brain, text: str) -> str:
+def handle_owner_text(brain: Brain, text: str, channel: str = "sms") -> str:
     """What Ultron does with a text from Kyler. Approvals never go through the model."""
     if m := APPROVE_RE.match(text):
         return brain.svc.execute_approval(m.group(2))
@@ -150,7 +151,7 @@ def handle_owner_text(brain: Brain, text: str) -> str:
         return brain.brief()
     if fb := improve.parse_feedback(text):
         rating, comment = fb
-        last = [h for h in brain.svc.store.history("sms", 4) if h["role"] == "assistant"]
+        last = [h for h in brain.svc.store.history(channel, 4) if h["role"] == "assistant"]
         brain.svc.store.add_feedback(rating, comment, last[-1]["content"] if last else "")
         if rating == "good":
             return "Noted."
@@ -158,7 +159,7 @@ def handle_owner_text(brain: Brain, text: str) -> str:
             brain.svc.store.add_lesson(f"Kyler corrected me: {comment}", source="feedback")
             return "Understood. I've made a note so it doesn't happen again."
         return "Noted. Tell me what I got wrong and I'll learn from it."
-    return brain.chat(text, channel="sms")
+    return brain.chat(text, channel=channel)
 
 
 def send_sms(settings: Settings, text: str) -> None:
@@ -169,6 +170,13 @@ def send_sms(settings: Settings, text: str) -> None:
     Client(settings.twilio_account_sid, settings.twilio_auth_token).messages.create(
         to=e164(settings.owner_phone), from_=e164(settings.twilio_from_number), body=text[:1500]
     )
+
+
+def notify(settings: Settings, store, text: str) -> None:
+    """Send Kyler an alert: Telegram once it's linked, otherwise a text if Twilio is set up."""
+    if telegram.send(settings, store, text):
+        return
+    send_sms(settings, text)
 
 
 def point_twilio_at_ultron(settings: Settings) -> str:
@@ -227,7 +235,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
             await asyncio.sleep(WATCH_INTERVAL_SECONDS)
             alerts = await asyncio.to_thread(watchers.run_all, brain)
             for alert in alerts:
-                await asyncio.to_thread(send_sms, settings, alert)
+                await asyncio.to_thread(notify, settings, svc.store, alert)
 
     async def reminder_loop() -> None:
         while True:
@@ -238,7 +246,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
                 svc.store.audit("ultron", "watcher_error", f"reminder_alerts: {exc}")
                 continue
             for alert in alerts:
-                await asyncio.to_thread(send_sms, settings, alert)
+                await asyncio.to_thread(notify, settings, svc.store, alert)
 
     async def connect_twilio() -> None:
         try:
@@ -246,6 +254,13 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
             svc.store.audit("ultron", "twilio_webhook", result)
         except Exception as exc:
             svc.store.audit("ultron", "tool_error", f"twilio webhook: {exc}")
+
+    async def connect_telegram() -> None:
+        try:
+            result = await asyncio.to_thread(telegram.connect, settings)
+            svc.store.audit("ultron", "telegram_webhook", result)
+        except Exception as exc:
+            svc.store.audit("ultron", "tool_error", f"telegram webhook: {exc}")
 
     async def reflect_loop() -> None:
         while True:
@@ -259,8 +274,11 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
     async def lifespan(app: FastAPI):
         tasks = [asyncio.create_task(reflect_loop())] if brain.client else []
         if settings.sms_configured:
-            tasks.append(asyncio.create_task(watch_loop()))
             tasks.append(asyncio.create_task(connect_twilio()))
+        if settings.telegram_configured:
+            tasks.append(asyncio.create_task(connect_telegram()))
+        if settings.sms_configured or settings.telegram_configured:
+            tasks.append(asyncio.create_task(watch_loop()))
             if settings.icloud_configured:
                 tasks.append(asyncio.create_task(reminder_loop()))
         async with bridge.session_manager.run():
@@ -285,6 +303,8 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
 
         return {"ok": True, "icloud": settings.icloud_configured, "brain": bool(brain.client),
                 "sms": settings.sms_configured,
+                "telegram": {"bot": settings.telegram_configured,
+                             "linked": bool(telegram.owner_chat(settings, svc.store))},
                 "spotify": {"keys": svc.spotify.configured, "linked": svc.spotify.connected},
                 "canvas": svc.canvas.status(),
                 "voice": bool(settings.elevenlabs_api_key),
@@ -367,6 +387,52 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
         pending_replies.add(task)
         task.add_done_callback(pending_replies.discard)
         return sms_reply("")
+
+    @app.post("/telegram")
+    async def telegram_update(request: Request) -> Response:
+        if not settings.telegram_configured:
+            raise HTTPException(status_code=404)
+        supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+        if not hmac.compare_digest(supplied, telegram.webhook_secret(settings)):
+            raise HTTPException(status_code=403)
+        update = await request.json()
+        message = update.get("message") or {}
+        chat = str((message.get("chat") or {}).get("id", ""))
+        text = (message.get("text") or "").strip()
+        if not chat or not text:
+            return Response(status_code=200)
+        owner = telegram.owner_chat(settings, svc.store)
+
+        if text.startswith("/start"):
+            code = text.removeprefix("/start").strip()
+            # The secret link code always (re)claims the bot. A plain /start claims it only
+            # while nobody has yet, which is the moment right after the bot is created.
+            if code == telegram.link_code(settings) or (not owner and not code):
+                svc.store.set(telegram.OWNER_KEY, chat)
+                svc.store.audit("ultron", "telegram_linked", chat)
+                reply = "Ultron here. You're linked. Message me anytime, and I'll send your reminders and alerts here."
+                await asyncio.to_thread(telegram.send, settings, svc.store, reply, chat)
+                return Response(status_code=200)
+        if chat != owner:
+            svc.store.audit("stranger", "telegram_ignored", chat)
+            return Response(status_code=200)
+
+        async def answer(body: str) -> None:
+            try:
+                reply = await asyncio.to_thread(handle_owner_text, brain, body, "telegram")
+            except Exception as exc:
+                svc.store.audit("ultron", "tool_error", f"telegram: {exc}")
+                reply = "Something went wrong on my end. Try again in a moment."
+            try:
+                await asyncio.to_thread(telegram.send, settings, svc.store, reply, chat)
+            except Exception as exc:
+                svc.store.audit("ultron", "tool_error", f"telegram send: {exc}")
+
+        # Answer Telegram right away; the reply follows as its own message when it's ready.
+        task = asyncio.create_task(answer(text))
+        pending_replies.add(task)
+        task.add_done_callback(pending_replies.discard)
+        return Response(status_code=200)
 
     @app.get("/sms/consent", response_class=HTMLResponse)
     def sms_consent() -> str:

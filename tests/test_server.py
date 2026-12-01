@@ -202,3 +202,87 @@ def test_twilio_setup_skips_without_keys():
     from ultron.server import point_twilio_at_ultron
 
     assert point_twilio_at_ultron(Settings(token=TOKEN)) == "skipped"
+
+
+def _tg_app(monkeypatch):
+    import ultron.server as server
+    import ultron.telegram as tg
+
+    sent = []
+    monkeypatch.setattr(tg, "call", lambda settings, method, **p: sent.append((method, p)) or {})
+    monkeypatch.setattr(tg, "connect", lambda settings: "ok")
+    settings = Settings(token=TOKEN, telegram_bot_token="123:abc", public_base_url="https://ultron.test")
+    svc = Ultron(settings, Store(), mail=FakeMail(), calendar=FakeCalendar(),
+                 weather_fn=lambda: [], news_fn=lambda: [])
+    return create_app(settings, svc, Brain(svc)), svc, settings, sent
+
+
+def _tg(c, settings, chat, text, secret=None):
+    import ultron.telegram as tg
+
+    body = {"update_id": 1, "message": {"chat": {"id": chat}, "text": text}}
+    hdr = {"X-Telegram-Bot-Api-Secret-Token": secret if secret is not None else tg.webhook_secret(settings)}
+    return c.post("/telegram", json=body, headers=hdr)
+
+
+def test_telegram_rejects_bad_secret(monkeypatch):
+    app, svc, settings, sent = _tg_app(monkeypatch)
+    with TestClient(app) as c:
+        assert _tg(c, settings, 1, "hi", secret="nope").status_code == 403
+    assert not sent
+
+
+def test_telegram_first_start_links_owner_and_ignores_strangers(monkeypatch):
+    import ultron.telegram as tg
+
+    app, svc, settings, sent = _tg_app(monkeypatch)
+    with TestClient(app) as c:
+        _tg(c, settings, 42, "/start")
+        assert svc.store.get(tg.OWNER_KEY) == "42"
+        assert sent[-1][1]["chat_id"] == "42" and "linked" in sent[-1][1]["text"]
+        n = len(sent)
+        _tg(c, settings, 99, "/start")  # someone else can't take the bot over
+        _tg(c, settings, 99, "hello")
+        assert svc.store.get(tg.OWNER_KEY) == "42" and len(sent) == n
+        _tg(c, settings, 99, f"/start {tg.link_code(settings)}")  # the secret link can
+        assert svc.store.get(tg.OWNER_KEY) == "99"
+        r = c.get("/health").json()
+        assert r["telegram"] == {"bot": True, "linked": True}
+
+
+def test_telegram_owner_message_gets_a_reply(monkeypatch):
+    import ultron.telegram as tg
+
+    app, svc, settings, sent = _tg_app(monkeypatch)
+    svc.store.set(tg.OWNER_KEY, "42")
+    svc.send_email("a@b.c", "s", "b")
+    aid = svc.store.pending_approvals()[0]["id"]
+    with TestClient(app) as c:
+        assert _tg(c, settings, 42, f"yes {aid}").status_code == 200
+    assert sent and sent[-1][1]["text"].startswith("Done")
+
+
+def test_alerts_prefer_telegram_then_sms(monkeypatch):
+    import ultron.server as server
+    import ultron.telegram as tg
+
+    calls, texts = [], []
+    monkeypatch.setattr(tg, "call", lambda settings, method, **p: calls.append(p["text"]) or {})
+    monkeypatch.setattr(server, "send_sms", lambda settings, text: texts.append(text))
+    store = Store()
+    settings = Settings(token=TOKEN, telegram_bot_token="123:abc")
+    server.notify(settings, store, "one")  # not linked yet: falls back to a text
+    store.set(tg.OWNER_KEY, "42")
+    server.notify(settings, store, "two")
+    assert texts == ["one"] and calls == ["two"]
+
+
+def test_telegram_splits_long_messages(monkeypatch):
+    import ultron.telegram as tg
+
+    calls = []
+    monkeypatch.setattr(tg, "call", lambda settings, method, **p: calls.append(p["text"]) or {})
+    store = Store()
+    store.set(tg.OWNER_KEY, "42")
+    assert tg.send(Settings(telegram_bot_token="x"), store, "a" * 9000)
+    assert [len(t) for t in calls] == [4000, 4000, 1000]
