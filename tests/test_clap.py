@@ -61,3 +61,10 @@ def test_wake_lines_and_interface_command():
     cmd = ul.interface_command(cfg["ultron"], "msedge.exe")
     assert cmd[0] == "msedge.exe" and "--app=https://x.example/hud#key=a%20b%2Fc" in cmd
     assert "--autoplay-policy=no-user-gesture-required" in cmd
+
+
+def test_quiet_laptop_mic_still_hears_claps():
+    hush = [0.0004] * 50
+    soft_clap = [0.012, 0.006]
+    levels = hush + soft_clap + [0.0004] * 15 + soft_clap + hush
+    assert len(run(levels)) == 1

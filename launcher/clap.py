@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 @dataclass
 class ClapDetector:
     sensitivity: float = 6.0      # spike must be this many times the background level
-    min_level: float = 0.02       # and at least this loud (0..1 full scale)
+    min_level: float = 0.003      # and at least this loud (0..1 full scale); laptop mic arrays are quiet
     max_clap_len: float = 0.15    # a clap is over within this many seconds
     min_gap: float = 0.15         # seconds between the two claps
     max_gap: float = 0.9
@@ -35,7 +35,9 @@ class ClapDetector:
         if t < self._cooldown_until:
             return False
         bg = self.background()
-        loud = level >= self.min_level and level >= self.sensitivity * max(bg, 1e-4)
+        warmed_up = len(self._background) >= 25  # learn the room for half a second first
+        loud = warmed_up and level >= self.min_level and level >= self.sensitivity * max(bg, 1e-4)
+        self._background.append(level)  # every block counts; the median ignores short claps
 
         if loud:
             if self._spike_start is None:
@@ -48,7 +50,6 @@ class ClapDetector:
             self._spike_start = None
             if length <= self.max_clap_len:  # sharp and short: a clap, not talking or music
                 triggered = self._register_clap(t)
-        self._background.append(level)
         return triggered
 
     def _register_clap(self, t: float) -> bool:

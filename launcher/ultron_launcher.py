@@ -174,7 +174,8 @@ def wake_phrase_loop(cfg: configparser.SectionProxy, trigger) -> None:
 def listen(cfg: configparser.SectionProxy) -> None:
     import sounddevice as sd  # needs a microphone; imported here so the rest can be tested anywhere
 
-    detector = ClapDetector(sensitivity=cfg.getfloat("sensitivity", fallback=6.0))
+    detector = ClapDetector(sensitivity=cfg.getfloat("sensitivity", fallback=6.0),
+                            min_level=cfg.getfloat("min_level", fallback=0.003))
     busy = threading.Event()
     lock = threading.Lock()
 
