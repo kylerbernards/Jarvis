@@ -681,7 +681,12 @@ function resize() {
   camera.updateProjectionMatrix();
   if (CENTER_DIAL) {   // the dial sits exactly mid-screen; the caption moves down by the same amount to keep its gap under it
     const shift = baseLift / (2 * camZ * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
-    document.querySelector(".caption").style.top = (58 + shift * 100).toFixed(2) + "vh";
+    // The PC's start-up window can come out a little smaller than the screen (recorded 2026-12-01: 24 x 65 px short at 175% scaling) and
+    // sits at the top-left, so centre on the SCREEN: slide the picture and the caption by the difference.
+    const dx = Math.max(0, (screen.width - innerWidth) / 2), dy = Math.max(0, (screen.height - innerHeight) / 2);
+    camera.setViewOffset(innerWidth, innerHeight, -dx, -dy, innerWidth, innerHeight);
+    const cap = document.querySelector(".caption");
+    cap.style.top = `calc(${(58 + shift * 100).toFixed(2)}vh + ${dy.toFixed(1)}px)`; cap.style.transform = `translateX(${dx.toFixed(1)}px)`;
   }
 }
 addEventListener("resize", () => { resize(); if (mode === "interface") layoutBurst(); }); resize();
