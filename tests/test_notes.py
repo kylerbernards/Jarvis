@@ -159,3 +159,49 @@ def test_interface_hands_questions_to_the_brain_view():
     assert '<script src="/hud/brain.js" defer></script>' in app
     assert "if (window.__brain && await window.__brain.handle(question)) return;" in app
     assert "(bigOpen || window.__brainOpen) ? cornerR() : stageR()" in app
+
+
+def test_brain_graph_links_canvas_classes_and_work_to_class_notes(tmp_path):
+    import httpx
+    from test_canvas import NOW, FakeCanvasApi
+
+    from ultron.canvas import Canvas
+
+    settings = Settings(token=TOKEN, data_dir=tmp_path, canvas_url="canvas.uoregon.edu", canvas_token="tok")
+    cv = Canvas(settings, http=httpx.Client(transport=httpx.MockTransport(FakeCanvasApi())))
+    cv.now = lambda: NOW
+    svc = Ultron(settings, Store(), mail=FakeMail(), calendar=FakeCalendar(), canvas=cv,
+                 weather_fn=lambda: [], news_fn=lambda: [])
+    svc.notes_action("create", "School/WR 121/WR 121", "Writing class hub.")
+    g = svc.brain_graph()
+    by_id = {n["id"]: n for n in g["nodes"]}
+    pairs = {(l["source"], l["target"]) for l in g["links"]}
+    wr = by_id["School/WR 121/WR 121.md"]  # the class joins its existing hub note
+    assert "WR 121 College Composition on Canvas" in wr["extra"] and "A (93.5%)" in wr["extra"]
+    assert ("canvas:", wr["id"]) in pairs
+    bi = next(n for n in g["nodes"] if n["label"] == "BI 211")  # no notes yet: its own class node
+    assert bi["kind"] == "course" and ("canvas:", bi["id"]) in pairs
+    essay = next(n for n in g["nodes"] if n["label"] == "Essay 2 draft")
+    assert essay["kind"] == "assignment" and essay["text"].startswith("Due ") and "50 points" in essay["text"]
+    assert (wr["id"], essay["id"]) in pairs
+    lab = next(n for n in g["nodes"] if n["label"] == "Lab 3")
+    assert lab["missing"] and (bi["id"], lab["id"]) in pairs
+    assert "Reading response" not in {n["label"] for n in g["nodes"]}  # done work stays out
+
+
+def test_brain_graph_without_canvas_or_when_canvas_fails(tmp_path):
+    import httpx
+    from test_canvas import FakeCanvasApi
+
+    from ultron.canvas import Canvas
+
+    _, svc = make(tmp_path)
+    svc.notes.ensure()
+    assert not any(n["id"].startswith("canvas:") for n in svc.brain_graph()["nodes"])
+    settings = Settings(token=TOKEN, data_dir=tmp_path, canvas_url="canvas.uoregon.edu", canvas_token="old")
+    cv = Canvas(settings, http=httpx.Client(transport=httpx.MockTransport(FakeCanvasApi(status=401))))
+    svc = Ultron(settings, Store(), mail=FakeMail(), calendar=FakeCalendar(), canvas=cv,
+                 weather_fn=lambda: [], news_fn=lambda: [])
+    svc.notes.ensure()
+    g = svc.brain_graph()  # an expired Canvas token never breaks the brain view
+    assert g["nodes"] and not any(n["id"].startswith("canvas:") for n in g["nodes"])
