@@ -170,6 +170,19 @@ def build_hud_router(brain: Brain, require_token: Callable, voice: Voice | None 
     async def brain_graph() -> dict:
         return await asyncio.to_thread(svc.brain_graph)
 
+    brain_perf: list[dict] = []   # last few ?demo=brain runs, newest first (memory only)
+
+    @router.post("/hud/api/brain/perf", dependencies=[Depends(require_token)])
+    async def brain_perf_post(data: dict = Body(...)) -> dict:
+        keep = {k: data[k] for k in ("frames", "median_ms", "p95_ms", "max_ms", "janky", "screen", "agent") if k in data}
+        brain_perf.insert(0, {"at": datetime.now().isoformat(timespec="seconds"), **keep})
+        del brain_perf[5:]
+        return {"ok": True}
+
+    @router.get("/hud/api/brain/perf", dependencies=[Depends(require_token)])
+    async def brain_perf_get() -> dict:
+        return {"runs": brain_perf}
+
     @router.get("/hud/api/brain/note", dependencies=[Depends(require_token)])
     async def brain_note(path: str) -> dict:
         from .notes import NoteError
