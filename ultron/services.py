@@ -16,6 +16,7 @@ from . import info
 from .config import Settings
 from .icloud.calendar import ICloudCalendar, due_today
 from .icloud.mail import ICloudMail
+from .spotify import Spotify
 from .store import Store
 
 # Actions that always need Kyler's yes first.
@@ -49,6 +50,7 @@ class Ultron:
         news_fn: Callable[[], list[dict]] | None = None,
         hourly_fn: Callable[[], list[dict]] | None = None,
         week_weather_fn: Callable[[], list[dict]] | None = None,
+        spotify: Spotify | None = None,
     ):
         self.settings = settings
         self.store = store
@@ -57,6 +59,7 @@ class Ultron:
             mail = ICloudMail(settings.icloud_username, settings.icloud_app_password)
         if calendar is None and settings.icloud_configured:
             calendar = ICloudCalendar(settings.icloud_username, settings.icloud_app_password, settings.timezone)
+        self.spotify = spotify or Spotify(settings, store)
         self._mail = mail
         self._calendar = calendar
         self._weather_fn = weather_fn or (lambda: info.weather(settings.lat, settings.lon, periods=4))
