@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 from fakes import FakeCalendar, FakeMail
@@ -14,8 +15,12 @@ from ultron.store import Store
 TOKEN = "t" * 32
 
 
+# Freeze "now" at 9 AM Pacific today, so due times land on the same days whenever the tests run.
+NOW = datetime.now(ZoneInfo("America/Los_Angeles")).replace(hour=9, minute=0, second=0, microsecond=0)
+
+
 def iso(hours: float) -> str:
-    return (datetime.now(UTC) + timedelta(hours=hours)).isoformat().replace("+00:00", "Z")
+    return (NOW + timedelta(hours=hours)).astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 class FakeCanvasApi:
@@ -66,7 +71,9 @@ class FakeCanvasApi:
 def make(api=None, token="tok"):
     api = api or FakeCanvasApi()
     settings = Settings(token=TOKEN, canvas_url="canvas.uoregon.edu/courses/1", canvas_token=token)
-    return Canvas(settings, http=httpx.Client(transport=httpx.MockTransport(api))), api
+    cv = Canvas(settings, http=httpx.Client(transport=httpx.MockTransport(api)))
+    cv.now = lambda: NOW
+    return cv, api
 
 
 def test_normalize_url():
