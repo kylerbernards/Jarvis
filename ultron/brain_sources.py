@@ -421,6 +421,7 @@ def _outside(svc: Any, g: dict, data: dict) -> None:
             text = (d.get("detail") or d.get("summary") or "").strip() or f"{d.get('summary', '')}."
             g["nodes"].append({"id": wid, "label": f"{d.get('name', 'Day')}: {temp}".strip(": ") + (f" {d.get('summary', '')}" if d.get("summary") and len(d.get("summary", "")) < 18 else ""),
                                "kind": "weather", "folder": "Weather",
+                               "day": str(d.get("name", "")), "temp": temp, "sky": str(d.get("summary", "")),
                                "text": text + (f" {rain}% chance of rain." if rain and str(rain) not in text else "")})
             g["links"].append({"source": hub, "target": wid})
             name = str(d.get("name", "")).lower().replace(" night", "")

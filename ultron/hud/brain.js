@@ -12,6 +12,8 @@
   const BACK = /^(ok(ay)?,? )?(go )?back\b|\bprevious( one)?\b|\bgo back\b/i;
   const ZIN = /\bzoom(ed)? in\b|\b(closer|bigger)\b/i, ZOUT = /\bzoom(ed)? out\b|\b(further|farther|smaller)\b/i;
   const ALL = /\b(everything|whole (thing|brain)|all (of )?(it|them|my notes)|overview|full view|reset( the view)?)\b/i;
+  const WEEK = /\b(this week|my week|the week( ahead)?|week ahead|timeline|next (few )?days|coming days)\b/i;
+  const DAYQ = /\b(today|tomorrow|(?:on )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday))\b/i;
   const STOP = /^(ok(ay)?,? )?(stop|stop (reading|talking)|quiet|enough|skip( it)?)\b/i;
   const PICK = /^(?:.*?\b)?(?:show me|go to|focus on|open|read(?: me)?|pull up|bring up|what'?s in|what is in|what does|tell me about|zoom (?:in )?(?:on|to)|take me to|find|look at)\s+(?:my |the |a )?(.+?)(?:\s+(?:notes?|folder|class|say|says))?[.?!]*$/i;
 
@@ -25,6 +27,8 @@
   #brain.on { opacity: 1; pointer-events: auto; }
   #brain canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
   #brain canvas:active { cursor: grabbing; }
+  #brain canvas { transition: opacity .5s cubic-bezier(.2,.7,.2,1); }
+  #brain.wk canvas { opacity: 0; pointer-events: none; }
   #brain .bt { position: absolute; top: calc(52px + env(safe-area-inset-top, 0px)); left: max(16px, env(safe-area-inset-left, 0px));
     font: 500 11px/1.6 "JetBrains Mono", ui-monospace, Consolas, monospace; letter-spacing: .18em; text-transform: uppercase; color: #8d7f84; pointer-events: none; }
   #brain .bt i { font-style: normal; color: #ff3030; }
@@ -52,6 +56,25 @@
     font: 500 13px/1.7 "JetBrains Mono", ui-monospace, Consolas, monospace; letter-spacing: .08em; max-width: calc(100vw - 32px); }
   .ui .stack, .ui .big, .ui .cap, .ui .chips, .np-dock { transition: opacity .5s cubic-bezier(.2,.7,.2,1); }
   .ui.brainmode .stack, .ui.brainmode .big, .ui.brainmode .cap, .ui.brainmode .chips, .ui.brainmode ~ .np-dock { opacity: 0 !important; pointer-events: none !important; }
+  #brain .tl { position: absolute; left: 0; right: 0; top: 130px; bottom: 56px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); padding: 0 40px; gap: 0;
+    opacity: 0; transform: translateY(14px); pointer-events: none; transition: opacity .5s cubic-bezier(.2,.7,.2,1), transform .5s cubic-bezier(.2,.7,.2,1); will-change: transform, opacity; }
+  #brain .tl.on { opacity: 1; transform: none; pointer-events: auto; }
+  #brain .tl .c { border-left: 1px solid rgba(255,48,48,.12); padding: 0 10px; overflow: auto; scrollbar-width: none; transition: opacity .4s, background .4s; }
+  #brain .tl .c:last-child { border-right: 1px solid rgba(255,48,48,.12); }
+  #brain .tl .c.today { background: linear-gradient(rgba(255,48,48,.06), transparent 70%); }
+  #brain .tl.pick .c { opacity: .3; } #brain .tl.pick .c.pk { opacity: 1; background: rgba(255,48,48,.07); }
+  #brain .tl .d { font: 500 11px "JetBrains Mono", ui-monospace, Consolas, monospace; letter-spacing: .18em; color: #8d7f84; text-transform: uppercase; }
+  #brain .tl .d b { display: block; font: 600 26px "Chakra Petch", "Segoe UI", sans-serif; letter-spacing: .02em; color: #f3e9e9; margin-top: 2px; }
+  #brain .tl .today .d b { color: #ff4a4a; }
+  #brain .tl .wx { margin: 8px 0 16px; font: 12px "JetBrains Mono", ui-monospace, Consolas, monospace; color: #ffd9a0; min-height: 16px; }
+  #brain .tl .it { position: relative; margin: 0 0 14px; padding-left: 20px; font: 400 13px/1.3 "Chakra Petch", "Segoe UI", sans-serif; color: rgba(243,233,233,.75); }
+  #brain .tl .it:before { content: ""; position: absolute; left: 2px; top: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--c); box-shadow: 0 0 10px #ff3030; }
+  #brain .tl .it.hot { color: #fff; } #brain .tl .it.hot:before { background: #fff; width: 13px; height: 13px; left: 0; top: 2px; }
+  #brain .tl .it i { display: block; font: normal 11px "JetBrains Mono", ui-monospace, Consolas, monospace; color: #8d7f84; letter-spacing: .06em; }
+  #brain .tl .none { font: 11px "JetBrains Mono", ui-monospace, Consolas, monospace; color: #5d5156; }
+  #brain .th { position: absolute; left: 0; right: 0; bottom: 22px; text-align: center; font: 500 11px "JetBrains Mono", ui-monospace, Consolas, monospace; letter-spacing: .22em; color: #8d7f84; opacity: 0; transition: opacity .5s; pointer-events: none; text-transform: uppercase; }
+  #brain .th.on { opacity: 1; }
+  @media (max-width: 900px) { #brain .tl { grid-template-columns: repeat(7, 150px); overflow-x: auto; padding: 0 16px; } }
   @media (max-width: 640px) { #brain .bn { top: auto; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); max-height: 42vh; } }
   @media (prefers-reduced-motion: reduce) { #brain, #brain .bn { transition: none; } #brain .bn .sp i { animation: none; } }`;
 
@@ -59,10 +82,10 @@
     if (els) return els;
     const st = document.createElement("style"); st.textContent = css; document.head.appendChild(st);
     const root = document.createElement("div"); root.id = "brain"; root.setAttribute("aria-label", "Your notes as a map");
-    root.innerHTML = `<canvas></canvas><div class="bt">Neural map<br><span class="ct"></span><br><i class="md">Overview</i></div><aside class="bn" aria-live="polite"></aside>`;
+    root.innerHTML = `<canvas></canvas><div class="bt">Neural map<br><span class="ct"></span><br><i class="md">Overview</i></div><aside class="bn" aria-live="polite"></aside><section class="tl" aria-label="This week"></section><div class="th">"Show me this week" · "Show me Thursday" · "What's due tomorrow" · "Back to the map"</div>`;
     document.body.appendChild(root);
     els = { root, canvas: root.querySelector("canvas"), ctx: root.querySelector("canvas").getContext("2d"),
-      count: root.querySelector(".ct"), mode: root.querySelector(".md"), panel: root.querySelector(".bn") };
+      count: root.querySelector(".ct"), mode: root.querySelector(".md"), panel: root.querySelector(".bn"), tl: root.querySelector(".tl"), th: root.querySelector(".th") };
     wirePointer();
     addEventListener("resize", size);
     addEventListener("keydown", (e) => { if (open && e.key === "Escape") close(true); });
@@ -245,6 +268,51 @@
     return showPanel(n, paras, linked);
   }
 
+  // ---------------------------------------------------------------- this week (timeline)
+  const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+  const tlOn = () => els && els.tl.classList.contains("on");
+  const clock = (d) => d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  function weekData() {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const cols = Array.from({ length: 7 }, (_, i) => { const d = new Date(today); d.setDate(d.getDate() + i); return { d, items: [], wx: "" }; });
+    const at = (iso) => { const t = new Date(iso); if (isNaN(t)) return null; const c = cols.find(c => sameDay(c.d, t)); return c ? { c, t } : null; };
+    G.nodes.forEach(n => {
+      if (n.kind === "event" && n.start) { const r = at(n.start); if (r) r.c.items.push({ n, when: r.t, sub: /T\d\d:\d\d/.test(n.start) ? clock(r.t) : "all day", color: TINT.event }); }
+      else if (n.kind === "assignment" && !n.missing && n.due) { const r = at(n.due); if (r) r.c.items.push({ n, when: r.t, sub: "due " + clock(r.t) + (n.folder ? " · " + n.folder : ""), color: "#ffb070", big: false }); }
+      else if (n.kind === "weather" && n.day) { const nm = n.day.toLowerCase().replace(/ night$/, "");
+        const c = /^(today|tonight|this afternoon|overnight)$/.test(nm) ? cols[0] : cols.find((c, i) => DAYS[c.d.getDay()] === nm && i > 0 || DAYS[c.d.getDay()] === nm && i === 0);
+        if (c && !c.wx) c.wx = [n.temp, n.sky].filter(Boolean).join(" "); }
+    });
+    cols.forEach(c => c.items.sort((a, b) => a.when - b.when));
+    cols.forEach(c => { const test = c.items.find(i => /midterm|final|exam/i.test(i.n.label)); if (test) test.hot = true; });
+    return cols;
+  }
+  function showWeek(pick) {
+    const cols = weekData(), total = cols.reduce((a, c) => a + c.items.length, 0), rain = cols.filter(c => /rain|shower/i.test(c.wx)).length;
+    els.tl.innerHTML = cols.map((c, i) => `<div class="c${i === 0 ? " today" : ""}${pick === i ? " pk" : ""}"><div class="d">${i === 0 ? "Today" : c.d.toLocaleDateString("en-US", { weekday: "short" })}<b>${c.d.toLocaleDateString("en-US", { month: "short", day: "numeric" })}</b></div>
+      <div class="wx">${esc(c.wx)}</div>${c.items.length ? c.items.map(it => `<div class="it${it.hot ? " hot" : ""}" style="--c:${it.color}">${esc(it.n.label)}<i>${esc(it.sub)}</i></div>`).join("") : '<div class="none">nothing yet</div>'}</div>`).join("");
+    els.tl.classList.toggle("pick", pick != null);
+    hidePanel(); els.mode.textContent = "This week";
+    els.count.textContent = `${total} thing${total === 1 ? "" : "s"} · ${rain} day${rain === 1 ? "" : "s"} with rain`;
+    els.root.classList.add("wk");
+    requestAnimationFrame(() => { els.tl.classList.add("on"); els.th.classList.add("on"); });
+    return { cols, total };
+  }
+  function hideWeek() { if (!els || !tlOn()) return false; els.tl.classList.remove("on"); els.th.classList.remove("on"); els.root.classList.remove("wk"); els.mode.textContent = "Overview";
+    els.count.textContent = `${G.nodes.length} nodes · ${G.links.length} links`; return true; }
+  async function weekTalk(q) {
+    const m = q.match(DAYQ); let pick = null;
+    if (m) { const w = (m[2] || m[1]).toLowerCase(), t = new Date().getDay();
+      pick = w === "today" ? 0 : w === "tomorrow" ? 1 : (DAYS.indexOf(w) - t + 7) % 7; }
+    const { cols, total } = showWeek(pick);
+    if (pick == null) return say(total ? `You have ${total} thing${total === 1 ? "" : "s"} this week.` + (() => { const big = cols.flatMap(c => c.items).find(i => i.hot); return big ? ` The big one is ${big.n.label}, ${big.when.toLocaleDateString("en-US", { weekday: "long" })}.` : ""; })() : "Nothing is scheduled this week yet.");
+    const c = cols[pick], name = pick === 0 ? "today" : pick === 1 ? "tomorrow" : c.d.toLocaleDateString("en-US", { weekday: "long" });
+    const due = /\bdue\b/i.test(q), list = c.items.filter(i => !due || i.n.kind === "assignment");
+    const parts = list.slice(0, 6).map(i => `${i.n.label}, ${i.sub.replace(/^due /, "due at ")}`);
+    return say(list.length ? `${due ? "Due" : "On"} ${name}: ${parts.join(". ")}.` + (c.wx ? ` Weather: ${c.wx}.` : "") : `${due ? "Nothing is due" : "Nothing is scheduled"} ${name}.`);
+  }
+
   // ---------------------------------------------------------------- actions
   // ?demo=brain (screen-recorder test): plays a fixed sequence without sound
   const DEMO = new URLSearchParams(location.search).get("demo") === "brain";
@@ -262,6 +330,7 @@
     if (run === hud.run) hud.done();
   }
   async function select(n, read) {
+    hideWeek();
     focusOn(n, true); const sp = await notePanel(n);
     if (read) await say(sp.text, sp);
   }
@@ -279,7 +348,7 @@
     return bs >= 12 ? best : null;
   }
 
-  async function openBrain(question) {
+  async function openBrain(question, quiet) {
     build(); size();
     const hud = window.__hud; hud.newRun(); hud.setState("Thinking");
     try { await loadD3(); G = await loadGraph(); }
@@ -306,6 +375,7 @@
     requestAnimationFrame(() => els.root.classList.add("on"));
     if (!G.nodes.length) { const e = document.createElement("div"); e.className = "empty";
       e.textContent = "No notes yet. Ask me to save one, or write one in Obsidian."; els.root.appendChild(e); }
+    if (quiet) return;
     const target = (question.match(PICK) || [])[1], n = target && !OPEN.test(target) ? match(target) : null;
     if (n) { await wait(450); return select(n, true); }
     const folders = G.nodes.filter(x => x.kind === "folder" && !x.folder).map(x => x.label);
@@ -314,7 +384,7 @@
   }
   function close(silent) {
     if (!open || closing) return; closing = true;
-    window.__hud.newRun(); window.__hud.done(); hidePanel();
+    window.__hud.newRun(); window.__hud.done(); hidePanel(); hideWeek();
     els.root.classList.remove("on"); window.__brainOpen = false;     // the core glides home while the map fades
     document.querySelector(".ui")?.classList.remove("brainmode");
     setTimeout(() => { if (closing) { open = false; closing = false; cancelAnimationFrame(raf); raf = 0; if (sim) sim.stop(); } }, reduce ? 0 : 720);
@@ -325,8 +395,12 @@
   // the one entry point app.html calls before answering anything
   async function handle(q) {
     q = String(q || "").trim(); if (!q) return false;
-    if (!open || closing) { if (OPEN.test(q)) { await openBrain(q); return true; } return false; }
-    if (CLOSE.test(q) && !/\bnote\b/i.test(q)) { close(false); return true; }
+    if (!open || closing) { if (OPEN.test(q)) { await openBrain(q); return true; }
+      if (WEEK.test(q) && /\b(show|pull up|bring up|open|what)\b/i.test(q)) { await openBrain("show me my brain", true); await weekTalk(q); return true; } return false; }
+    if (WEEK.test(q) || (/\bdue\b|\bwhat'?s (on|happening)\b|\bschedule\b/i.test(q) && DAYQ.test(q))) { await weekTalk(q); return true; }
+    if (tlOn() && DAYQ.test(q) && /\b(show|go to|how about|and)\b/i.test(q)) { await weekTalk(q); return true; }
+    if (CLOSE.test(q) && !/\bnote\b/i.test(q)) { hideWeek(); close(false); return true; }
+    if (tlOn() && (BACK.test(q) || ALL.test(q) || /\b(the map|my brain)\b/i.test(q))) { hideWeek(); overview(); await say("Back to the map."); return true; }
     if (STOP.test(q)) { window.__hud.newRun(); window.__hud.done(); if (spoken) speakingBadge(false, "Stopped"); return true; }
     if (OPEN.test(q) || ALL.test(q)) { const had = els.panel.classList.contains("on"); hidePanel();
       if (had && !reduce) await wait(260);   // let the panel fade first, so its text never sits over the map as it spreads out
