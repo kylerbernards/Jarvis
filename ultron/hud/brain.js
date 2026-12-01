@@ -7,7 +7,7 @@
   "use strict";
   const D3 = "https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js";
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const OPEN = /\b(show|open|pull up|bring up|display|let me see|take me to|go to|launch|load|fire up|boot up|give me|view|look at|access|enter|jump to|switch to|take me|put up)\b[^.?!]*\b(brain|(?:galaxy|galaxies|galaxie)|universe|black hole|neural map|mind ?map|knowledge graph|notes? (graph|map|web)|graph of my notes|obsidian graph)\b|^\W*(?:(?:ok(?:ay)?|hey|please|ultron|jarvis|now|and)\W+)*(?:my |the )?(?:(?:galaxy|galaxies|galaxie)|brain view)\b[^.?!]{0,25}[.?!]*$/i;
+  const OPEN = /\b(show|open|pull up|bring up|display|let me see|take me to|go to|launch|load|fire up|boot up|give me|view|look at|access|enter|jump to|switch to|take me|put up)\b[^.?!]*\b(brain|(?:galaxy|galaxies|galaxie)|universe|cosmos|constellations?|star ?map|stars|space view|black hole|neural map|mind ?map|knowledge graph|notes? (graph|map|web)|graph of my notes|obsidian graph)\b|^\W*(?:(?:ok(?:ay)?|hey|please|ultron|jarvis|now|and)\W+)*(?:my |the )?(?:(?:galaxy|galaxies|galaxie)|brain view|star ?map|constellations?)\b[^.?!]{0,25}[.?!]*$/i;
   const CLOSE = /\b(close( it| that| this| the brain| my brain)?|exit|hide (it|this|that|the brain|my brain)|leave|that'?s (all|enough)|i'?m (done|good)|go home|back to (normal|home|the interface))\b/i;
   const BACK = /^(ok(ay)?,? )?(go )?back\b|\bprevious( one)?\b|\bgo back\b/i;
   const ZIN = /\bzoom(ed)? in\b|\b(closer|bigger)\b/i, ZOUT = /\bzoom(ed)? out\b|\b(further|farther|smaller)\b/i;
