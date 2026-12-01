@@ -15,11 +15,15 @@ import webview
 # The window's web view is white until the page has drawn, and that showed as a white flash over the whole
 # screen as the start-up began (recording 2026-12-01). With --fade-in the window stays off the screen until then.
 FADE_IN = "--fade-in" in sys.argv[2:]
+DIAG = "diag" in sys.argv[1]
 
 
 class Api:
     def booted(self) -> None:
         print("BOOTED", flush=True)
+
+    def diag(self, info: str) -> None:  # test runs only (the page address has "diag"): where the dial really is
+        print(f"DIAG page {info}", flush=True)
 
 
 DONE: list[str] = []
@@ -74,6 +78,9 @@ def show(window, why: str) -> None:
 
         form.Invoke(Action(apply))
         print(f"see-through: window shown ({why})", flush=True)
+        if DIAG:
+            b, c = form.Bounds, form.ClientSize
+            print(f"DIAG window at {b.X},{b.Y} size {b.Width}x{b.Height} client {c.Width}x{c.Height}", flush=True)
     except Exception as exc:
         print(f"showing the window failed: {exc!r}", flush=True)
 

@@ -344,6 +344,9 @@ DIAL_SECONDS = 12.8  # start-up window READY -> dial reaches white is 12.3-12.5 
 SMOOTH_START_UP = True  # Kyler's start-up: Edge opens hidden behind the dial (3 clean recorded runs in a row, 2026-12-01)
 
 
+TEST_QUERY: list[str] = []  # extra page flags, only filled during a test start (test_mode.txt)
+
+
 def open_interface_smooth(cfg: configparser.SectionProxy, edge: str, boot_query: str = "?overlay&bootonly") -> bool:
     """The see-through dial over the desktop, then the interface (approved by Kyler 2026-11-30).
 
@@ -399,7 +402,7 @@ def open_interface_smooth(cfg: configparser.SectionProxy, edge: str, boot_query:
         finally:
             state["done"].set()
 
-    overlay = play_start_up_overlay(cfg, on_ready=launch, query=boot_query, extra=("--fade-in",), on_drawn=drawn)
+    overlay = play_start_up_overlay(cfg, on_ready=launch, query=boot_query + "".join(TEST_QUERY), extra=("--fade-in",), on_drawn=drawn)
     state["booted"] = True
     if not state["launched"]:
         return False
@@ -451,9 +454,11 @@ def open_interface(cfg: configparser.SectionProxy) -> None:
                 LOG.info("Edge will now remember the microphone for Ultron")
         except Exception as exc:
             LOG.warning("Couldn't save the microphone permission: %s", exc)
+        TEST_QUERY.clear()  # a test's flags never carry over to a real start-up
         test = TEST_MODE.exists()
         if test:
             TEST_MODE.unlink()
+            TEST_QUERY.append("&center&diag")  # test copy only: the centred dial being checked (Kyler 2026-12-01)
         smooth = SMOOTH_START_UP or test
         if (smooth and cfg.getboolean("see_through_start_up", fallback=True) and sys.platform == "win32"
                 and open_interface_smooth(cfg, edge, SOLID_DIAL)):
