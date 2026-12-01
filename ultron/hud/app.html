@@ -1407,7 +1407,7 @@ async function onScreenAction(a, question, myRun, lit) {
   if (a.action === "reset_positions") { panelMoves.reset(); return; }
   if (a.action === "close") { if (a.panel === "week") closeBig(); else if (a.panel === "brain") { if (window.__brain && window.__brain.isOpen) window.__brain.close(); } else closePanel(a.panel); return; }
   // Ultron's brain only opens what Kyler actually asked for (Kyler 2026-12-01: no unrequested pop-ups)
-  const asked = a.panel === "brain" ? /\b(brain|notes?|graph)\b/i.test(question)
+  const asked = a.panel === "brain" ? /\b(brain|galax\w*|notes?|graph|stars|universe|black hole)\b/i.test(question)
     : (PANEL_OF[a.panel] && PANEL_OF[a.panel].test(question)) || (a.panel === "week" ? BIG.week.test.test(question) : TOPICS[a.panel] && TOPICS[a.panel].test.test(question));
   if (!asked) return;
   if (a.panel === "calendar" && BIG.week.test.test(question)) return;   // a week question gets the week view only, never the two-day schedule too

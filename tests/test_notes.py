@@ -427,3 +427,21 @@ def test_brain_graph_has_trading_system_with_profit_and_loss(tmp_path):
     Svc.store = Store()
     brain_sources._trading(Svc(), empty, {})
     assert empty["nodes"] == []
+
+
+def test_galaxy_opens_with_any_natural_wording():
+    import re, shutil, subprocess
+    from pathlib import Path
+    node = shutil.which("node")
+    if not node:
+        return
+    js = (Path(__file__).resolve().parent.parent / "ultron" / "hud" / "brain.js").read_text(encoding="utf-8")
+    line = js.split("const OPEN = ")[1].split("\n")[0].rstrip().rstrip(";")
+    probe = "const OPEN=" + line + ";process.stdout.write(JSON.stringify(process.argv.slice(1).map(x=>OPEN.test(x))))"
+    yes = ["Open up my galaxy", "open my galaxy", "pull up my galaxy", "show me the galaxy", "launch the galaxy",
+           "galaxy", "my galaxy", "hey ultron open the galaxy", "fire up my galaxy", "go to my galaxy",
+           "can you open up my galaxy for me", "show me my brain"]
+    no = ["what is the weather", "close the galaxy", "play galaxy by queen on spotify", "start playing galaxy quest"]
+    out = subprocess.run([node, "-e", probe, *yes, *no], capture_output=True, text=True, check=True).stdout
+    import json
+    assert json.loads(out) == [True] * len(yes) + [False] * len(no)
