@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from . import info
 from .config import Settings
-from .icloud.calendar import ICloudCalendar, due_today
+from .icloud.calendar import ICloudCalendar
 from .icloud.mail import ICloudMail
 from .canvas import Canvas, CanvasError
 from .notes import NoteError, Notes
@@ -23,7 +23,8 @@ from .spotify import Spotify
 from .store import Store
 
 # Actions that always need Kyler's yes first.
-RISKY_ACTIONS = {"send_email", "trash_email", "delete_event", "delete_reminder"}
+# Changing an event Kyler made (not one Ultron made) also asks first.
+RISKY_ACTIONS = {"send_email", "trash_email", "delete_event", "change_event", "delete_reminder"}
 
 
 class NotConfigured(RuntimeError):
@@ -124,21 +125,201 @@ class Ultron:
         summary = f"Delete email from {msg['from']}: \"{msg['subject']}\""
         return self._ask("trash_email", {"uid": uid, "folder": folder}, summary)
 
-    # ---- calendar & reminders -------------------------------------------------
+    # ---- calendar ----------------------------------------------------------------
+    # Kyler doesn't use Apple Reminders: "remind me" requests become calendar events.
 
     def list_events(self, start: str = "", days: int = 1) -> list[dict]:
         begin = parse_when(start, self.tz) if start else datetime.combine(self.now().date(), datetime.min.time(), self.tz)
         return self.calendar.events(begin, begin + timedelta(days=max(1, min(days, 31))))
 
-    def add_event(self, title: str, start: str, end: str, notes: str = "", location: str = "", calendar: str = "") -> str:
+    def calendar_events(self, days_back: int = 7, days_ahead: int = 30) -> list[dict]:
+        """Events around today, for the brain view: uid, title, start, end, calendar,
+        location, made_by_ultron."""
+        today = datetime.combine(self.now().date(), datetime.min.time(), self.tz)
+        events = self.calendar.events(today - timedelta(days=max(0, days_back)), today + timedelta(days=max(1, days_ahead)))
+        keys = ("uid", "title", "start", "end", "calendar", "location", "made_by_ultron")
+        return [{k: e.get(k, False if k == "made_by_ultron" else "") for k in keys} for e in events]
+
+    def _when_text(self, start: Any, end: Any = None) -> str:
+        """'Thursday, December 3, 7:00 to 8:00 PM' in Kyler's time zone."""
+        if isinstance(start, str):
+            start = parse_when(start, self.tz) if len(start) > 10 else date.fromisoformat(start)
+        if isinstance(end, str) and end:
+            end = parse_when(end, self.tz) if len(end) > 10 else date.fromisoformat(end)
+        if not isinstance(start, datetime):
+            return f"{start:%A, %B} {start.day}, all day"
+        start = start.astimezone(self.tz)
+        day = f"{start:%A, %B} {start.day}"
+
+        def clock(t: datetime) -> str:
+            return f"{t.hour % 12 or 12}:{t:%M}"
+
+        if isinstance(end, datetime):
+            end = end.astimezone(self.tz)
+            if end.date() == start.date():
+                if (start.hour < 12) == (end.hour < 12):
+                    return f"{day}, {clock(start)} to {clock(end)} {end:%p}"
+                return f"{day}, {clock(start)} {start:%p} to {clock(end)} {end:%p}"
+        return f"{day}, {clock(start)} {start:%p}"
+
+    def add_event(
+        self,
+        title: str,
+        start: str,
+        end: str = "",
+        notes: str = "",
+        location: str = "",
+        calendar: str = "",
+        repeat: str = "",
+        alert_minutes: int = 15,
+        text_me: bool = False,
+    ) -> str:
+        """Add an event right away (Ultron's own, so it can change it freely later).
+        A date with no time ('2026-12-03') makes an all-day event. No end = 1 hour."""
+        start = start.strip()
+        if len(start) == 10:
+            begin: date | datetime = date.fromisoformat(start)
+            finish: date | datetime = date.fromisoformat(end.strip()[:10]) + timedelta(days=1) if end.strip() else begin + timedelta(days=1)
+        else:
+            begin = parse_when(start, self.tz)
+            finish = parse_when(end, self.tz) if end.strip() else begin + timedelta(hours=1)
+        alert = alert_minutes if alert_minutes is not None and alert_minutes >= 0 else None
         uid = self.calendar.add_event(
-            title, parse_when(start, self.tz), parse_when(end, self.tz), notes, location, calendar or None, tentative=True
+            title, begin, finish, notes, location, calendar or None,
+            tentative=False, repeat=repeat, alert_minutes=alert, text_me=text_me,
         )
-        self.store.audit("ultron", "add_event", f"{title} {start}-{end}")
-        return f"Added tentative event '{title}' (id {uid})."
+        self.store.audit("ultron", "add_event", f"{title} {start}-{end} {repeat}".strip())
+        shown_end = finish if isinstance(finish, datetime) else None
+        msg = f"Added '{title}' on {self._when_text(begin, shown_end)}"
+        if repeat:
+            msg += f", repeating ({repeat})"
+        if alert is not None:
+            msg += ", with an alert " + ("at the start" if alert == 0 else f"{alert} minutes before")
+        if text_me:
+            msg += ", and I'll text you then"
+        return msg + f". (id {uid})"
+
+    def _event_changes(
+        self, ev: dict, start: str, end: str, occurrence_start: str
+    ) -> tuple[timedelta | None, timedelta | None]:
+        """Turn a new start/end into a shift and a new length for the stored event.
+        occurrence_start is the start of the occurrence Kyler means (repeating events)."""
+        base = (occurrence_start or ev["start"]).strip()
+        start, end = start.strip(), end.strip()
+        all_day = bool(ev.get("all_day")) or len(base) == 10
+        shift = duration = None
+        if start:
+            if all_day or len(start) == 10:
+                shift = date.fromisoformat(start[:10]) - date.fromisoformat(base[:10])
+            else:
+                shift = parse_when(start, self.tz) - parse_when(base, self.tz)
+        if end:
+            ref = start or base
+            if all_day:
+                duration = date.fromisoformat(end[:10]) - date.fromisoformat(ref[:10]) + timedelta(days=1)
+            else:
+                duration = parse_when(end, self.tz) - parse_when(ref, self.tz)
+            if duration <= timedelta(0):
+                raise ValueError("Event end must be after start")
+        return (shift or None), duration
+
+    def change_event(
+        self,
+        uid: str,
+        title: str = "",
+        start: str = "",
+        end: str = "",
+        location: str = "",
+        notes: str = "",
+        occurrence_start: str = "",
+    ) -> str:
+        """Move, rename or change an event. Ultron's own events change right away;
+        events Kyler made only change after Kyler approves. Moving a repeating event
+        moves the whole series."""
+        ev = self.calendar.get_event(uid)
+        shift, duration = self._event_changes(ev, start, end, occurrence_start)
+        changes = {
+            "title": title or None,
+            "location": location or None,
+            "notes": notes or None,
+            "shift": shift.total_seconds() if shift else None,
+            "duration": duration.total_seconds() if duration is not None else None,
+        }
+        if not any(v is not None for v in changes.values()):
+            return "Nothing to change: give a new title, start, end, location or notes."
+        what = []
+        if title:
+            what.append(f"rename to '{title}'")
+        if start:
+            what.append(f"move to {self._when_text(start, end or None)}")
+        elif end:
+            what.append(f"end at {self._when_text(end)}")
+        if location:
+            what.append(f"location {location}")
+        if notes:
+            what.append("update notes")
+        summary = f"Change '{ev['title']}' ({self._when_text(ev['start'], ev.get('end'))}): {', '.join(what)}"
+        if ev.get("repeats"):
+            summary += " (every repeat)"
+        if not ev.get("made_by_ultron"):
+            return self._ask("change_event", {"uid": uid, **changes}, summary)
+        self._apply_change(uid, changes)
+        self.store.audit("ultron", "change_event", summary)
+        return f"Done: {summary}."
+
+    def _apply_change(self, uid: str, changes: dict) -> None:
+        self.calendar.update_event(
+            uid,
+            title=changes.get("title"),
+            notes=changes.get("notes"),
+            location=changes.get("location"),
+            shift=timedelta(seconds=changes["shift"]) if changes.get("shift") else None,
+            duration=timedelta(seconds=changes["duration"]) if changes.get("duration") is not None else None,
+        )
 
     def delete_event(self, uid: str, title: str = "") -> str:
-        return self._ask("delete_event", {"uid": uid}, f"Delete calendar event {title or uid}")
+        try:
+            ev = self.calendar.get_event(uid)
+            label = f"'{ev['title']}' ({self._when_text(ev['start'], ev.get('end'))})"
+            if ev.get("repeats"):
+                label += ", every repeat"
+        except Exception:
+            label = title or uid
+        return self._ask("delete_event", {"uid": uid}, f"Delete calendar event {label}")
+
+    def calendar_self_test(self) -> str:
+        """Prove writing works against the real iCloud calendar: add a test event, move
+        and rename it, read it back the same way Kyler's own changes are read, then
+        delete it. Returns "ok" or what failed. No alert, so the iPhone stays quiet."""
+        cal = self.calendar
+        day = self.now().date() + timedelta(days=2)
+        start = datetime.combine(day, datetime.min.time(), self.tz).replace(hour=3)
+        window = (start - timedelta(hours=1), start + timedelta(hours=4))
+        uid = cal.add_event("Ultron calendar self-test", start, start + timedelta(minutes=15),
+                            notes="Ultron is testing its calendar access; it deletes this itself.")
+        step = "add"
+        try:
+            found = [e for e in cal.events(*window) if e["uid"] == uid]
+            if not found:
+                return "failed: added event not found"
+            step = "move"
+            cal.update_event(uid, title="Ultron calendar self-test (moved)", shift=timedelta(hours=1))
+            found = [e for e in cal.events(*window) if e["uid"] == uid]
+            if not found or not found[0]["title"].endswith("(moved)"):
+                return "failed: change not seen"
+            if parse_when(found[0]["start"], self.tz) != start + timedelta(hours=1):
+                return f"failed: moved to {found[0]['start']}"
+            step = "delete"
+        finally:
+            try:
+                cal.delete_event(uid)
+            except Exception as exc:
+                return f"failed at {step}; cleanup failed: {exc}"
+        if any(e["uid"] == uid for e in cal.events(*window)):
+            return "failed: deleted event still there"
+        return "ok"
+
+    # ---- reminders (Kyler doesn't use them; kept only for old callers) ----------
 
     def list_reminders(self, include_completed: bool = False) -> list[dict]:
         return self.calendar.reminders(include_completed)
@@ -269,6 +450,8 @@ class Ultron:
                 self.mail.trash(p["uid"], p.get("folder", "INBOX"))
             elif action == "delete_event":
                 self.calendar.delete_event(p["uid"])
+            elif action == "change_event":
+                self._apply_change(p["uid"], p)
             elif action == "delete_reminder":
                 self.calendar.delete_reminder(p["uid"])
             elif action == "trash_note":
@@ -314,7 +497,6 @@ class Ultron:
                 data["errors"].append(f"{key}: {exc}")
 
         attempt("events", lambda: self.calendar.events_for_day(today))
-        attempt("reminders", lambda: due_today(self.calendar.reminders(), today))
         attempt("unread_email", lambda: self.mail.list_messages("INBOX", True, 8))
         attempt("weather", self._weather_fn)
         attempt("headlines", self._news_fn)

@@ -96,29 +96,15 @@ def run_all(brain: Brain) -> list[str]:
 
 
 REMINDER_INTERVAL_SECONDS = 60
-UNDATED_TEXT_HOUR = 9  # reminders with a day but no time are texted at 9 AM
-
-
-def _due_at(due: str, tz) -> datetime | None:
-    """When a reminder's text should go out, in Kyler's time zone."""
-    if not due:
-        return None
-    try:
-        if len(due) == 10:  # a day without a time
-            d = datetime.fromisoformat(due)
-            return d.replace(hour=UNDATED_TEXT_HOUR, tzinfo=tz)
-        dt = datetime.fromisoformat(due.replace("Z", "+00:00"))
-        return dt.replace(tzinfo=tz) if dt.tzinfo is None else dt
-    except ValueError:
-        return None
 
 
 def reminder_alerts(brain: Brain, now: datetime | None = None) -> list[str]:
-    """Text Kyler once when an Apple Reminder comes due.
+    """Text Kyler once when a "remind me" calendar event starts.
 
-    Each reminder is texted once per due time, so moving a reminder's time makes it
-    text again at the new time. Reminders more than a day overdue are not texted,
-    so turning texting on doesn't flood Kyler's phone with old ones.
+    Kyler doesn't use Apple Reminders, so "remind me to X at 5" is a calendar event
+    Ultron marked text_me. Each is texted once per start time, so moving it makes it
+    text again at the new time. Ones more than a day old are not texted, so a restart
+    doesn't flood Kyler's phone.
     """
     svc = brain.svc
     now = now or datetime.now(svc.tz)
@@ -127,19 +113,22 @@ def reminder_alerts(brain: Brain, now: datetime | None = None) -> list[str]:
     except ValueError:
         sent = set()
     alerts, keep = [], set()
-    for r in svc.list_reminders():
-        if r.get("completed"):
+    for e in svc.calendar.events(now - timedelta(days=1), now + timedelta(minutes=1)):
+        if not e.get("text_me") or not e.get("start"):
             continue
-        when = _due_at(r.get("due", ""), svc.tz)
-        if when is None:
+        try:
+            when = datetime.fromisoformat(e["start"])
+        except ValueError:
             continue
-        key = f"{r.get('uid')}|{r.get('due')}"
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=svc.tz)
+        key = f"{e.get('uid')}|{e.get('start')}"
         if key in sent:
             keep.add(key)
             continue
         if when <= now:
             keep.add(key)
             if now - when <= timedelta(days=1):
-                alerts.append(f"Reminder: {r.get('title', '(untitled)')}")
+                alerts.append(f"Reminder: {e.get('title', '(untitled)')}")
     svc.store.set("reminders_texted", json.dumps(sorted(keep)))
     return alerts[:5]

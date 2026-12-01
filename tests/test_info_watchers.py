@@ -36,12 +36,12 @@ def test_reminders_text_once_when_due():
     from ultron.watchers import reminder_alerts
 
     cal = FakeCalendar()
-    cal.todos = [
-        {"uid": "r1", "title": "Call mom", "due": "2026-12-01T17:00:00-08:00", "completed": False},
-        {"uid": "r2", "title": "Later", "due": "2026-12-01T20:00:00-08:00", "completed": False},
-        {"uid": "r3", "title": "Ancient", "due": "2026-11-01T09:00:00-08:00", "completed": False},
-        {"uid": "r4", "title": "Done", "due": "2026-12-01T08:00:00-08:00", "completed": True},
-        {"uid": "r5", "title": "Pay rent", "due": "2026-12-01", "completed": False},
+    cal.events_list = [
+        {"uid": "r1@ultron", "title": "Call mom", "start": "2026-12-01T17:00:00-08:00", "text_me": True},
+        {"uid": "r2@ultron", "title": "Later", "start": "2026-12-01T20:00:00-08:00", "text_me": True},
+        {"uid": "r3@ultron", "title": "Ancient", "start": "2026-11-01T09:00:00-08:00", "text_me": True},
+        {"uid": "x", "title": "Normal event", "start": "2026-12-01T08:00:00-08:00"},
+        {"uid": "r5@ultron", "title": "Pay rent", "start": "2026-12-01T09:00:00-08:00", "text_me": True},
     ]
     svc = Ultron(Settings(token="t" * 32), Store(), mail=FakeMail(), calendar=cal,
                  weather_fn=lambda: [], news_fn=lambda: [])

@@ -44,6 +44,7 @@ from .canvas_routes import build_canvas_router
 from .spotify_routes import build_spotify_router
 from .oauth import OAuth, RequireBearer, build_router
 from .config import Settings, load_settings
+from .icloud.calendar import MAIN_CALENDAR_NAMES
 from .services import Ultron
 from .store import Store
 from . import improve, telegram, watchers
@@ -234,6 +235,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
     settings = settings or load_settings()
     if not settings.token or len(settings.token) < 24:
         raise RuntimeError("Set ULTRON_TOKEN to a long random string (24+ characters).")
+    run_calendar_check = svc is None  # only against the real iCloud, never in tests
     svc = svc or Ultron(settings, Store(settings.db_path))
     voice = Voice(settings)
     threading.Thread(target=voice.check, daemon=True).start()  # /health then shows if the voice really works
@@ -258,6 +260,22 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
                 continue
             for alert in alerts:
                 await asyncio.to_thread(notify, settings, svc.store, alert)
+
+    calendar_check: dict = {"write_test": svc.store.get("calendar.write_test", "not run"),
+                            "default_calendar_is_main": None}
+
+    def check_calendar() -> None:
+        """Prove Ultron can add, move, read back and delete events. Runs at start until it
+        has passed once, so later restarts don't keep adding test events to Kyler's calendar."""
+        try:
+            name = svc.calendar.default_calendar_name()
+            calendar_check["default_calendar_is_main"] = name.strip().lower() in MAIN_CALENDAR_NAMES
+            if calendar_check["write_test"] != "ok":
+                calendar_check["write_test"] = svc.calendar_self_test()
+                svc.store.set("calendar.write_test", calendar_check["write_test"])
+        except Exception as exc:
+            calendar_check["write_test"] = f"failed: {exc}"
+        svc.store.audit("ultron", "calendar_self_test", str(calendar_check))
 
     async def connect_twilio() -> None:
         try:
@@ -284,6 +302,8 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
         tasks = [asyncio.create_task(reflect_loop())] if brain.client else []
+        if settings.icloud_configured and run_calendar_check:
+            threading.Thread(target=check_calendar, daemon=True).start()
         if settings.sms_configured:
             tasks.append(asyncio.create_task(connect_twilio()))
         if settings.telegram_configured:
@@ -323,6 +343,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
                 "voice": bool(settings.elevenlabs_api_key),
                 "voice_error": voice.last_error,
                 "voice_ok": voice.ok,
+                "calendar": calendar_check,
                 # True when the data folder is a mounted volume, so memory survives redeploys
                 "memory_saved": bool(os.environ.get("RAILWAY_VOLUME_MOUNT_PATH"))
                 or os.path.ismount(str(settings.data_dir.resolve())),
