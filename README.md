@@ -61,13 +61,13 @@ You need these. Ultron never asks for your main Apple password.
 5. **Claude app connector.** In Claude → Settings → Connectors → Add custom connector,
    use `https://<your-server>/mcp/<ULTRON_TOKEN>/`. The token in that link is the key,
    so don't share it. Leave "approve_action" on "ask every time".
-6. **Texting.** Use a Twilio toll-free number, verified as a sole proprietor (carriers
-   require verification; it's free and takes up to about 3 business days, and the
-   public page at `/sms/consent` describes the opt-in). Set `TWILIO_ACCOUNT_SID`,
-   `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` and `OWNER_PHONE` (your mobile, any
-   format), and point the number's incoming-message webhook to `https://<your-server>/sms`.
-   Watchers and reminder texts (one text when an Apple Reminder comes due) turn on once
-   texting is set up.
+6. **Messaging (Telegram).** In Telegram, message @BotFather, send `/newbot`, and put
+   the token it gives you in `TELEGRAM_BOT_TOKEN`. Ultron points the bot at
+   `https://<your-server>/telegram` by itself on startup. Then open your bot and press
+   Start: the first chat to do so becomes the owner, and every other chat is ignored.
+   Watchers and reminder alerts (one message when an Apple Reminder comes due) go there.
+   Twilio texting (`TWILIO_*`, `OWNER_PHONE`) still works as a fallback, but US carriers
+   don't register personal self-texting, so Telegram is the supported route.
 7. **Clap launcher on your PC.** Install Python from python.org, then in the
    `launcher` folder run
    `powershell -ExecutionPolicy Bypass -File install_windows.ps1`.
@@ -105,6 +105,7 @@ cp .env.example .env   # fill in
   Text approvals are matched by code, never by the AI.
 - Email, web and invite text is treated as data, never as instructions.
 - Only your phone number can text Ultron; Twilio signatures are checked.
+- Only the linked Telegram chat can message Ultron; Telegram's secret header is checked.
 - Every action is written to the audit log in the database.
 - Kill switch: stop the server, or revoke the iCloud app-specific password.
 

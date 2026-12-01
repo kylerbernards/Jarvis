@@ -35,6 +35,8 @@ class Settings:
     twilio_from_number: str = ""
     owner_phone: str = ""
     public_base_url: str = ""
+    telegram_bot_token: str = ""
+    telegram_owner_chat: str = ""  # optional; normally saved when Kyler first opens the bot
     spotify_client_id: str = ""
     spotify_client_secret: str = ""
     canvas_url: str = "https://canvas.uoregon.edu"
@@ -58,6 +60,10 @@ class Settings:
             and self.twilio_from_number
             and self.owner_phone
         )
+
+    @property
+    def telegram_configured(self) -> bool:
+        return bool(self.telegram_bot_token)
 
     @property
     def db_path(self) -> Path:
@@ -84,6 +90,8 @@ def load_settings(env_file: str | os.PathLike | None = ".env") -> Settings:
         twilio_from_number=e("TWILIO_FROM_NUMBER", ""),
         owner_phone=e("OWNER_PHONE", ""),
         public_base_url=e("PUBLIC_BASE_URL", "").rstrip("/"),
+        telegram_bot_token=e("TELEGRAM_BOT_TOKEN", "").strip(),
+        telegram_owner_chat=e("TELEGRAM_OWNER_CHAT", "").strip(),
         spotify_client_id=e("SPOTIFY_CLIENT_ID", "").strip(),
         spotify_client_secret=e("SPOTIFY_CLIENT_SECRET", "").strip(),
         canvas_url=e("CANVAS_URL", "").strip() or "https://canvas.uoregon.edu",
