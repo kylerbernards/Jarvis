@@ -26,3 +26,8 @@ def test_panels_stay_up_and_can_be_moved():
     assert "function closePanel(key)" in APP and "moveByVoice(question.trim())" in new
     assert 'const MOVES_KEY = "ultron.panelMoves.v1";' in APP
     assert "translate .55s cubic-bezier(.2,.8,.2,1)" in APP  # glides, no jumps
+
+
+def test_big_view_can_be_dragged_too():
+    # Kyler 2026-12-01: "if something is in the big view it cant be dragged"
+    assert 'window.__panelMoves.attach(w, ".ph");' in APP and ".talk2 #big > .pw { translate:" in APP
