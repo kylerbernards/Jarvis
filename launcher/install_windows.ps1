@@ -1,5 +1,6 @@
 # Installs the Ultron launcher (double clap or "Ultron power on") so it runs from when you log in to Windows.
 # Run in PowerShell from this folder:  powershell -ExecutionPolicy Bypass -File install_windows.ps1
+param([switch]$TokenFromClipboard)
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
@@ -13,9 +14,10 @@ py -3 -m venv "$here\.venv"
 & "$here\.venv\Scripts\python.exe" -m pip install -r "$here\requirements.txt"
 
 if (-not (Test-Path "$here\launcher_config.ini")) {
-    $server = Read-Host "Ultron server address [https://jarvis-production-06c32074.up.railway.app]"
+    $server = if ($TokenFromClipboard) { "" } else { Read-Host "Ultron server address [https://jarvis-production-06c32074.up.railway.app]" }
     if (-not $server) { $server = "https://jarvis-production-06c32074.up.railway.app" }
-    $token = Read-Host "Paste ULTRON_TOKEN (copy it from Railway > Jarvis > Variables)"
+    if ($TokenFromClipboard) { $token = (Get-Clipboard -Raw).Trim() } else { $token = Read-Host "Paste ULTRON_TOKEN (copy it from Railway > Jarvis > Variables)" }
+    if ($token.Length -lt 24 -or $token -match "\s") { Write-Host "That doesn't look like the Ultron key. Copy ULTRON_TOKEN from Railway and try again."; exit 1 }
     $cfg = (Get-Content "$here\launcher_config.example.ini" -Raw)
     $cfg = $cfg -replace "server_url = .*", "server_url = $server"
     $cfg = $cfg -replace "token = .*", "token = $token"
