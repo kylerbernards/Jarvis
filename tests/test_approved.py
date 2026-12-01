@@ -194,3 +194,14 @@ def test_start_up_waits_for_the_server_instead_of_playing_into_a_dead_page(monke
     assert len(calls) == 3 and calls[0] == "https://x.example/health"
     monkeypatch.setattr(ul.httpx, "get", lambda url, timeout: R(502))
     assert ul.wait_for_server(cfg, wait=0, pause=0) is False
+
+
+def test_a_muted_mic_is_noticed_once_and_again_after_it_comes_back():
+    import sys
+    sys.path.insert(0, "launcher")
+    import ultron_launcher as ul
+    w = ul.MicWatch()
+    assert [w.update(0.00001) for _ in range(4)] == [False, True, False, False]  # warned once
+    assert w.update(0.05) is False  # mic is back
+    assert [w.update(0.00002) for _ in range(2)] == [False, True]  # muted again: warns again
+    assert ul.MicWatch().update(0.0206) is False  # normal background never warns
