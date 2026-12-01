@@ -18,6 +18,7 @@ from .icloud.calendar import ICloudCalendar, due_today
 from .icloud.mail import ICloudMail
 from .canvas import Canvas, CanvasError
 from .notes import NoteError, Notes
+from .pc import ALL_ACTIONS as PC_ACTIONS, RISKY_ACTIONS as PC_RISKY, PcControl, describe as pc_describe
 from .spotify import Spotify
 from .store import Store
 
@@ -65,6 +66,7 @@ class Ultron:
         self.spotify = spotify or Spotify(settings, store)
         self.canvas = canvas or Canvas(settings)
         self.notes = Notes(settings)
+        self.pc = PcControl(store)
         self._mail = mail
         self._calendar = calendar
         self._weather_fn = weather_fn or (lambda: info.weather(settings.lat, settings.lon, periods=4))
@@ -203,6 +205,20 @@ class Ultron:
         self.store.audit("ultron", "note_" + action, note[:200])
         return result + " It reaches Kyler's Obsidian on the next sync."
 
+    # ---- PC control ------------------------------------------------------------------
+
+    def pc_action(self, action: str, target: str = "", value: int = 0, destination: str = "") -> str:
+        """Ask Kyler's PC to do something. Risky actions only queue an approval."""
+        action = (action or "").strip().lower()
+        if action == "status":
+            return "The PC is connected." if self.pc.online() else "The PC isn't connected right now."
+        if action not in PC_ACTIONS:
+            return "Unknown PC action. Use: " + ", ".join(sorted(PC_ACTIONS | {"status"})) + "."
+        args = {"target": target.strip(), "value": int(value or 0), "destination": destination.strip()}
+        if action in PC_RISKY:
+            return self._ask("pc_command", {"action": action, "args": args}, pc_describe(action, args))
+        return self.pc.run(action, args)
+
     # ---- approvals -------------------------------------------------------------
 
     def _ask(self, action: str, payload: dict[str, Any], summary: str) -> str:
@@ -231,6 +247,12 @@ class Ultron:
                 self.calendar.delete_reminder(p["uid"])
             elif action == "trash_note":
                 self.notes.trash(p["note"])
+            elif action == "pc_command":
+                result = self.pc.run(p["action"], p["args"])
+                if result.startswith(("The PC isn't", "The PC couldn't", "The PC didn't")):
+                    raise RuntimeError(result)
+                self.store.decide(approval_id, "approved", result)
+                return f"Done: {row['summary']}. {result}"
             else:
                 raise ValueError(f"Unknown action {action}")
         except Exception as exc:  # report, don't crash the server
