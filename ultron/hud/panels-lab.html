@@ -3,7 +3,11 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script>/* opened after the see-through start-up: start on the same white it ended on, before anything else paints */
+if (/[?&]live(&|$)/.test(location.search)) document.documentElement.classList.add("boot-live");</script>
 <style>
+  .boot-live, .boot-live body { background: #fff !important; }
+  .boot-live .whiteout { opacity: 1; }
   /* Layout: one full-screen 3D stage, the core centred, a thin caption block below it, tiny controls in the corner. */
   :root {
     --void: #030305;
@@ -802,10 +806,11 @@ function greeting() {
 
 // On the PC the start-up plays in its own see-through window (?bootonly) and the interface opens after it (?live).
 const BOOT_QS = new URLSearchParams(location.search), BOOT_ONLY = BOOT_QS.has("bootonly"), SKIP_BOOT = BOOT_QS.has("live");
+const LIVE_HOLD = performance.now() / 1000 + 1.6;   // stay white while the start-up window hands over, then fade in
 if (SKIP_BOOT) $("whiteout").style.opacity = 1;
 function frame(nowMs) {
   const now = nowMs / 1000, dt = Math.min(now - last, 0.05), t = now - t0; last = now;
-  if (SKIP_BOOT && !revealed && onlineAt === null) {
+  if (SKIP_BOOT && !revealed && onlineAt === null && now >= LIVE_HOLD) {
     onlineAt = now - DIVE_AFTER - DIVE_SECONDS;
     settleFrom = [...gyros, tumbleA, tumbleB].map(g => ({ x: wrap(g.rotation.x), y: wrap(g.rotation.y) }));
   }
@@ -901,11 +906,11 @@ function frame(nowMs) {
     return;
   }
   if (dive >= 1 && !revealed) {
-    revealed = true; goLive(); $("ui").hidden = false;
+    revealed = true; goLive(); $("ui").hidden = false; document.documentElement.classList.remove("boot-live");
     mode = "interface"; renderPass.scene = burstScene; renderPass.camera = burstCam; layoutBurst();   // approved by Kyler 2026-11-30
     setTimeout(() => say(greeting() + ". All systems are online. What can I help you with, sir?"), 700);
-    const w = $("whiteout"); w.style.transition = "opacity 0.9s ease"; requestAnimationFrame(() => { w.style.opacity = 0; });
-    setTimeout(() => { w.style.transition = ""; }, 950);
+    const w = $("whiteout"), fade = SKIP_BOOT ? 1.4 : 0.9; w.style.transition = `opacity ${fade}s ease-out`; requestAnimationFrame(() => { w.style.opacity = 0; });
+    setTimeout(() => { w.style.transition = ""; }, fade * 1000 + 50);
   }
 
   composer.render();
