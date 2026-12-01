@@ -99,3 +99,11 @@ def test_free_voice_used_when_elevenlabs_fails(monkeypatch):
         assert False
     except VoiceError:
         pass
+
+
+def test_voice_lab_page_and_unknown_clip():
+    settings = Settings(token=TOKEN, free_voice=False)
+    svc = Ultron(settings, Store(), mail=FakeMail(), calendar=FakeCalendar(), weather_fn=lambda: [], news_fn=lambda: [])
+    with TestClient(create_app(settings, svc, Brain(svc))) as c:
+        assert "voice-lab/ryan.mp3" in c.get("/voice-lab").text
+        assert c.get("/voice-lab/nope.mp3").status_code == 404

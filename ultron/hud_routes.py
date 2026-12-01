@@ -17,6 +17,7 @@ token-protected endpoints below, using the same ULTRON_TOKEN as the launcher.
 from __future__ import annotations
 
 import asyncio
+import base64
 import re
 import time
 from datetime import datetime, timedelta
@@ -24,7 +25,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from fastapi import APIRouter, Body, Depends, HTTPException
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
 from .agent import Brain
 from .agent import strip_record
@@ -85,6 +86,37 @@ def build_hud_router(brain: Brain, require_token: Callable, voice: Voice | None 
         data["server_time"] = svc.now().isoformat(timespec="seconds")
         data["timezone"] = s.timezone
         return data
+
+
+    # Temporary listening page: a few free Microsoft voices saying one fixed sentence (no input, 5 cached clips).
+    lab_voices = {"ryan": ("en-GB-RyanNeural", "Ryan (British)"), "thomas": ("en-GB-ThomasNeural", "Thomas (British)"),
+                  "brian": ("en-US-BrianMultilingualNeural", "Brian Multilingual (American)"),
+                  "andrew": ("en-US-AndrewMultilingualNeural", "Andrew Multilingual (American)"),
+                  "william": ("en-AU-WilliamMultilingualNeural", "William Multilingual (Australian)")}
+    lab_text = ("Good evening, Kyler. Your calendar is clear until ten, and your math assignment is due tomorrow. "
+                "Shall I read you the rest of the morning brief?")
+    lab_cache: dict[str, bytes] = {}
+
+    @router.get("/voice-lab", include_in_schema=False)
+    def voice_lab() -> HTMLResponse:
+        rows = "".join(f'<h3>{label}</h3><audio controls preload="none" src="/voice-lab/{k}.mp3"></audio>'
+                       for k, (_, label) in lab_voices.items())
+        return HTMLResponse('<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">'
+                            '<title>Voices</title><body style="font-family:system-ui;padding:16px;background:#111;color:#eee">'
+                            f'<h2>Free voices</h2>{rows}<style>audio{{width:100%}}</style>')
+
+    @router.get("/voice-lab/{name}.mp3", include_in_schema=False)
+    async def voice_lab_clip(name: str) -> Response:
+        if name not in lab_voices:
+            raise HTTPException(status_code=404)
+        if name not in lab_cache:
+            from .voice import _edge
+            try:
+                d = await _edge(lab_text, lab_voices[name][0])
+            except Exception as err:
+                raise HTTPException(status_code=502, detail=type(err).__name__) from err
+            lab_cache[name] = base64.b64decode(d["audio"])
+        return Response(lab_cache[name], media_type="audio/mpeg")
 
     @router.get("/", include_in_schema=False)
     def root() -> RedirectResponse:
