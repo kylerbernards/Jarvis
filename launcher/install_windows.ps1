@@ -1,4 +1,4 @@
-# Installs the Ultron clap launcher so it starts when you log in to Windows.
+# Installs the Ultron launcher (double clap or "Ultron power on") so it runs from when you log in to Windows.
 # Run in PowerShell from this folder:  powershell -ExecutionPolicy Bypass -File install_windows.ps1
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -32,8 +32,8 @@ $lnk.Arguments = "`"$here\ultron_launcher.py`""
 $lnk.WorkingDirectory = $here
 $lnk.Save()
 
-Write-Host "Testing: Ultron should read your brief now..."
+Write-Host "Testing: Ultron's interface should open now..."
 & "$here\.venv\Scripts\python.exe" "$here\ultron_launcher.py" --test
 
 Start-Process -FilePath "$here\.venv\Scripts\pythonw.exe" -ArgumentList "`"$here\ultron_launcher.py`"" -WorkingDirectory $here
-Write-Host "Installed and running. Clap twice to start Ultron. It also starts by itself whenever you log in."
+Write-Host "Installed and running. Clap twice, or say 'Ultron power on', to start Ultron. The launcher runs by itself whenever you log in."

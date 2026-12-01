@@ -1,9 +1,10 @@
-"""Ultron clap launcher for Windows.
+"""Ultron launcher for Windows.
 
-Runs quietly in the background from login. Clap twice and it:
+Runs quietly in the background from login (the Claude app doesn't need to be open).
+Two things start Ultron: a double clap, or saying "Ultron power on". Then it:
   1. plays a short acknowledgement tone,
-  2. fetches the startup brief from Ultron's server and reads it aloud,
-  3. opens the Claude desktop app so you can keep talking.
+  2. opens Ultron's interface full screen (start-up, then the core that greets you and listens).
+Optional (off by default): read the brief aloud with the Windows voice, open the Claude app.
 
 Settings live in launcher_config.ini next to this file (see launcher_config.example.ini).
 Run once with --calibrate to see your microphone's levels.
@@ -15,15 +16,16 @@ import argparse
 import configparser
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 import numpy as np
-import sounddevice as sd
 
 sys.path.insert(0, str(Path(__file__).parent))
 from clap import ClapDetector  # noqa: E402
@@ -82,11 +84,45 @@ def open_claude(target: str) -> None:
     LOG.warning("Could not open the Claude app; set claude_app in launcher_config.ini")
 
 
+def find_edge() -> str | None:
+    for c in (
+        os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
+        os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"),
+        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Edge\Application\msedge.exe"),
+    ):
+        if Path(c).exists():
+            return c
+    return shutil.which("msedge")
+
+
+def interface_command(cfg: configparser.SectionProxy, edge: str) -> list[str]:
+    """Edge in app mode, full screen, with its own profile so the voice can start without a click.
+    The key travels after '#', so it never leaves this PC; the page saves it and hides it."""
+    url = cfg["server_url"].rstrip("/") + "/hud#key=" + quote(cfg["token"], safe="")
+    profile = os.path.expandvars(r"%LOCALAPPDATA%\UltronHUD")
+    return [edge, f"--app={url}", "--start-fullscreen", f"--user-data-dir={profile}",
+            "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check"]
+
+
+def open_interface(cfg: configparser.SectionProxy) -> None:
+    edge = find_edge()
+    if edge:
+        subprocess.Popen(interface_command(cfg, edge))
+        return
+    import webbrowser
+
+    webbrowser.open(cfg["server_url"].rstrip("/") + "/hud#key=" + quote(cfg["token"], safe=""))
+
+
 def start_up(cfg: configparser.SectionProxy, busy: threading.Event) -> None:
     try:
         beep()
-        if cfg.getboolean("open_claude", fallback=True):
+        if cfg.getboolean("open_interface", fallback=True):
+            open_interface(cfg)
+        if cfg.getboolean("open_claude", fallback=False):
             open_claude(cfg.get("claude_app", ""))
+        if not cfg.getboolean("speak", fallback=False):
+            return  # the interface greets you itself
         try:
             r = httpx.post(
                 cfg["server_url"].rstrip("/") + "/brief",
@@ -102,20 +138,61 @@ def start_up(cfg: configparser.SectionProxy, busy: threading.Event) -> None:
         if cfg.getboolean("speak", fallback=True):
             speak(text)
     finally:
+        time.sleep(cfg.getfloat("cooldown", fallback=8.0))  # one start per trigger, even if both fire
         busy.clear()
 
 
+def is_wake(line: str) -> bool:
+    return line.strip().upper().startswith("WAKE")
+
+
+def wake_phrase_loop(cfg: configparser.SectionProxy, trigger) -> None:
+    """Runs Windows' offline speech recognizer (wake_phrase.ps1) and triggers on "Ultron power on"."""
+    script = HERE / "wake_phrase.ps1"
+    phrase = cfg.get("wake_phrase", fallback="Ultron power on")
+    confidence = cfg.get("wake_confidence", fallback="0.6")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    while True:
+        try:
+            proc = subprocess.Popen(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
+                 "-Phrase", phrase, "-MinConfidence", confidence],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, creationflags=flags)
+            for line in proc.stdout:  # type: ignore[union-attr]
+                if is_wake(line):
+                    LOG.info("Heard the wake phrase (%s)", line.strip())
+                    trigger("wake phrase")
+                elif line.strip() == "READY":
+                    LOG.info('Listening for "%s"', phrase)
+                elif line.strip():
+                    LOG.warning("Wake phrase: %s", line.strip())
+        except Exception as exc:
+            LOG.warning("Wake phrase listener stopped: %s", exc)
+        time.sleep(5)  # restart it if it ever stops
+
+
 def listen(cfg: configparser.SectionProxy) -> None:
+    import sounddevice as sd  # needs a microphone; imported here so the rest can be tested anywhere
+
     detector = ClapDetector(sensitivity=cfg.getfloat("sensitivity", fallback=6.0))
     busy = threading.Event()
+    lock = threading.Lock()
+
+    def trigger(why: str) -> None:
+        with lock:
+            if busy.is_set():
+                return
+            busy.set()
+        LOG.info("Starting Ultron (%s)", why)
+        threading.Thread(target=start_up, args=(cfg, busy), daemon=True).start()
 
     def on_audio(indata, frames, time_info, status) -> None:
         level = float(np.sqrt(np.mean(np.square(indata[:, 0]))))
-        if detector.feed(level, time.monotonic()) and not busy.is_set():
-            busy.set()
-            LOG.info("Double clap heard")
-            threading.Thread(target=start_up, args=(cfg, busy), daemon=True).start()
+        if detector.feed(level, time.monotonic()):
+            trigger("double clap")
 
+    if cfg.getboolean("wake_phrase_on", fallback=True) and sys.platform == "win32":
+        threading.Thread(target=wake_phrase_loop, args=(cfg, trigger), daemon=True).start()
     LOG.info("Listening for a double clap. Ctrl+C to stop.")
     with sd.InputStream(channels=1, samplerate=SAMPLE_RATE, blocksize=BLOCK, dtype="float32", callback=on_audio):
         while True:
@@ -123,6 +200,8 @@ def listen(cfg: configparser.SectionProxy) -> None:
 
 
 def calibrate(seconds: int = 10) -> None:
+    import sounddevice as sd
+
     print(f"Recording {seconds}s. Stay quiet for 5 seconds, then clap a few times.")
     audio = sd.rec(seconds * SAMPLE_RATE, samplerate=SAMPLE_RATE, channels=1, dtype="float32")
     sd.wait()

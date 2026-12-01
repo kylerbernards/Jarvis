@@ -48,3 +48,16 @@ def test_loud_room_raises_the_bar():
     noisy = [0.08] * 50
     weak_clap = [0.15, 0.1]
     assert run(noisy + weak_clap + [0.08] * 15 + weak_clap + noisy) == []
+
+
+def test_wake_lines_and_interface_command():
+    import configparser
+
+    import ultron_launcher as ul
+
+    assert ul.is_wake("WAKE 0.82\n") and not ul.is_wake("READY") and not ul.is_wake("")
+    cfg = configparser.ConfigParser()
+    cfg.read_dict({"ultron": {"server_url": "https://x.example/", "token": "a b/c"}})
+    cmd = ul.interface_command(cfg["ultron"], "msedge.exe")
+    assert cmd[0] == "msedge.exe" and "--app=https://x.example/hud#key=a%20b%2Fc" in cmd
+    assert "--autoplay-policy=no-user-gesture-required" in cmd
