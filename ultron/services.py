@@ -362,8 +362,8 @@ class Ultron:
     # ---- the brain view: everything Ultron knows, as one graph ---------------------------
 
     def brain_graph(self) -> dict:
-        """Notes from the Obsidian vault plus Ultron's saved memories. More sources (Canvas,
-        calendar, ...) plug in here one at a time; each fails on its own."""
+        """Notes from the Obsidian vault and Ultron's saved memories, plus everything else Ultron
+        is connected to (brain_sources.py). Each source fails on its own."""
         g = self.notes.graph() if self.notes.root.exists() else {"nodes": [], "links": []}
         ids = {n["id"] for n in g["nodes"]}
         try:
@@ -383,115 +383,9 @@ class Ultron:
                 label = text if len(text) <= 42 else text[:40].rsplit(" ", 1)[0] + "…"
                 g["nodes"].append({"id": fid, "label": label, "kind": "memory", "folder": "Ultron's memory", "text": text})
                 g["links"].append({"source": f"mem:{(f.get('topic') or 'general').lower()}", "target": fid})
-        try:
-            self._brain_canvas(g)
-        except Exception:
-            log.warning("Canvas left out of the brain view", exc_info=True)
-        try:
-            self._brain_calendar(g)
-        except Exception:
-            log.warning("Calendar left out of the brain view", exc_info=True)
-        return g
+        from .brain_sources import build
 
-    def _brain_calendar(self, g: dict) -> None:
-        """The last week and next month of calendar events, read live from iCloud every time the
-        brain opens (so Kyler's own edits show up). An event that names a class or a vault folder
-        ("MATH 241 midterm") also links to it."""
-        import re
-
-        events = self.calendar_events(days_back=7, days_ahead=30)
-        if not events:
-            return
-        squash = lambda s: re.sub(r"[^a-z0-9]", "", s.lower())
-        targets = [(squash(n["label"]), n["id"]) for n in g["nodes"]
-                   if (n["kind"] in ("folder", "course") or n.get("hub")) and not str(n["id"]).startswith(("mem:", "cal:"))
-                   and len(squash(n["label"])) >= 4]
-        hub = "cal:"
-        g["nodes"].append({"id": hub, "label": "Calendar", "kind": "folder", "folder": ""})
-        seen: set[str] = set()
-        for e in sorted(events, key=lambda e: str(e.get("start") or ""))[:120]:
-            eid = f"cal:{e.get('uid')}:{e.get('start')}"
-            if eid in seen:
-                continue
-            seen.add(eid)
-            try:
-                when = self._when_text(e.get("start"), e.get("end"))
-            except Exception:
-                when = str(e.get("start") or "")
-            text = when + "."
-            if e.get("location"):
-                text += f" At {e['location']}."
-            if e.get("calendar"):
-                text += f" On your {e['calendar']} calendar."
-            if e.get("made_by_ultron"):
-                text += " I added this one."
-            title = e.get("title") or "Untitled event"
-            g["nodes"].append({"id": eid, "label": title, "kind": "event", "folder": "Calendar",
-                               "text": text, "start": str(e.get("start") or "")})
-            g["links"].append({"source": hub, "target": eid})
-            t = squash(title)
-            for key, nid in targets:
-                if key in t:
-                    g["links"].append({"source": nid, "target": eid})
-                    break
-
-    def _brain_canvas(self, g: dict) -> None:
-        """Canvas classes and their upcoming and missing work (read-only). A class joins the vault
-        folder or hub note with the same name, so "show me MATH 241" brings both up together."""
-        import re
-
-        if not self.canvas.configured:
-            return
-        courses = self.canvas.courses()
-        if not courses:
-            return
-        code_re = re.compile(r"\b([A-Z]{2,4})\s*(\d{3}[A-Z]?)\b")
-        squash = lambda s: re.sub(r"[^a-z0-9]", "", s.lower())
-        vault = {}
-        for n in g["nodes"]:
-            if n["kind"] == "folder" or n.get("hub"):
-                vault.setdefault(squash(n["label"]), n)
-        hub = "canvas:"
-        g["nodes"].append({"id": hub, "label": "Canvas", "kind": "folder", "folder": ""})
-        by_name = {}
-        for c in courses:
-            m = code_re.search(c.get("code") or "") or code_re.search(c.get("name") or "")
-            short = f"{m.group(1)} {m.group(2)}" if m else (c.get("code") or c["name"])
-            grade = ""
-            if c.get("grade") or c.get("score") is not None:
-                grade = " Current grade " + " ".join(str(x) for x in (
-                    c.get("grade"), f"({c['score']:g}%)" if isinstance(c.get("score"), (int, float)) else None) if x) + "."
-            about = f"{c['name']} on Canvas.{grade}"
-            node = vault.get(squash(short))
-            if node is not None:
-                node["extra"] = about
-            else:
-                node = {"id": f"canvas:c:{c['id']}", "label": short, "kind": "course", "hub": True,
-                        "folder": "Canvas", "text": about}
-                g["nodes"].append(node)
-            g["links"].append({"source": hub, "target": node["id"]})
-            by_name[c["name"]] = node
-        work = [(a, False) for a in self.canvas.upcoming(14)]
-        try:
-            work += [(a, True) for a in self.canvas.missing()]
-        except Exception:
-            log.warning("Canvas missing work left out of the brain view", exc_info=True)
-        seen = {n["id"] for n in g["nodes"]}
-        for a, missing in work:
-            parent = by_name.get(a.get("course", ""))
-            aid = f"canvas:a:{a.get('course', '')}:{a.get('title', '')}"
-            if aid in seen:
-                continue
-            seen.add(aid)
-            pts = a.get("points")
-            text = (f"Missing. It was due {a.get('due_text') or 'earlier'}." if missing
-                    else f"Due {a.get('due_text') or 'soon'}.")
-            if isinstance(pts, (int, float)):
-                text += f" Worth {pts:g} points."
-            g["nodes"].append({"id": aid, "label": a.get("title") or "Untitled", "kind": "assignment",
-                               "folder": parent["label"] if parent else "Canvas", "text": text,
-                               "due": a.get("due"), "missing": missing})
-            g["links"].append({"source": parent["id"] if parent else hub, "target": aid})
+        return build(self, g)
 
     # ---- Obsidian notes ------------------------------------------------------------
 

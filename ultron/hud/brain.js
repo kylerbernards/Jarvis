@@ -78,6 +78,8 @@
 
   // ---------------------------------------------------------------- data
   const isHub = (n) => n.kind === "folder" || n.hub;
+  // each source gets its own warm tint, so notes, school, calendar, people and music read apart at a glance
+  const TINT = { memory: "#ff9a7a", grade: "#ffc890", event: "#ff8fae", contact: "#ffa3c4", report: "#ffd27a", music: "#ff8a70", chat: "#ffb3b3" };
   const rad = (n) => (isHub(n) ? 6 : 3) + Math.sqrt(n.deg || 1) * 2.4;
   async function loadGraph() {
     const g = await window.__hud.api("/hud/api/brain");
@@ -117,7 +119,7 @@
     for (const n of G.nodes) {
       const hub = isHub(n), r = rad(n) * n.s * g2, a = n.a * g2;
       ctx.globalAlpha = a; ctx.shadowColor = "#ff3030"; ctx.shadowBlur = n === focus ? 28 : hub ? 16 : 8;
-      ctx.fillStyle = n === focus ? "#ffffff" : hub ? "#ff4a4a" : n.kind === "memory" ? "#ff9a7a" : n.kind === "assignment" ? (n.missing ? "#ffd0a0" : "#ffb070") : n.kind === "event" ? "#ff8fae" : "#ff6b5a";
+      ctx.fillStyle = n === focus ? "#ffffff" : hub ? "#ff4a4a" : n.kind === "assignment" ? (n.missing ? "#ffd0a0" : "#ffb070") : (TINT[n.kind] || "#ff6b5a");
       ctx.beginPath(); ctx.arc(n.x * g2, n.y * g2, r, 0, 6.283); ctx.fill(); ctx.shadowBlur = 0;
       if (a > 0.4 && (hub || cam.k > 0.95 || (lit && lit.has(n)) || G.nodes.length < 40)) {
         ctx.font = `${hub ? 600 : 500} ${(hub ? 13 : 11) * sk}px "Chakra Petch", "Segoe UI", sans-serif`; ctx.textAlign = "center";
@@ -158,7 +160,7 @@
     paras.forEach(p => { const isLi = p.li; let h = "";
       for (const m of p.t.matchAll(/\S+|\s+/g)) { if (/\S/.test(m[0])) { text += m[0]; words.push(text.length); h += `<span class="w">${esc(m[0])}</span>`; } else { text += " "; h += " "; } }
       text += " "; html += isLi ? `<ul><li>${h}</li></ul>` : `<p>${h}</p>`; });
-    const path = n.kind === "memory" ? "Ultron's memory" : n.kind === "course" ? "Canvas" : n.kind === "event" ? "Calendar" : n.kind === "assignment" ? "Canvas / " + (n.folder || "") : n.kind === "folder" ? (n.folder ? n.folder + " / " : "") + "Folder" : (n.folder || "Notes");
+    const path = n.kind === "memory" ? "Ultron's memory" : n.kind === "course" ? "Canvas" : n.kind === "event" ? "Calendar" : (n.kind === "assignment" || n.kind === "grade") ? "Canvas / " + (n.folder || "") : n.kind === "folder" ? (n.folder ? n.folder + " / " : "") + "Folder" : (n.folder || "Notes");
     els.panel.innerHTML = `<div class="p">${esc(path.replace(/\//g, " / "))}</div><h2>${esc(n.label)}</h2><div class="sp idle"><i></i><span>Ready</span></div><div class="tx">${html}</div>`
       + (linked.length ? `<div class="lk">${linked.map(x => `<b data-id="${esc(x.id)}">${esc(x.label)}</b>`).join("")}</div>` : "");
     els.panel.querySelectorAll(".lk b").forEach(b => b.addEventListener("click", () => { const m = G.byId.get(b.dataset.id); if (m) select(m, false); }));
@@ -250,7 +252,7 @@
     try { await loadD3(); G = await loadGraph(); }
     catch { G = null; const t = "I couldn't load your notes just now."; await say(t); return; }
     focus = null; hover = null; history = []; closing = false;
-    els.count.textContent = `${G.nodes.length} notes · ${G.links.length} links`.replace(/^1 notes/, "1 note");
+    els.count.textContent = `${G.nodes.length} nodes · ${G.links.length} links`.replace(/^1 nodes/, "1 node");
     els.root.querySelector(".empty")?.remove();
     if (sim) sim.stop();
     sim = d3.forceSimulation(G.nodes)

@@ -230,3 +230,82 @@ def test_brain_graph_shows_calendar_events_fresh_each_time(tmp_path):
     assert "Dentist" in {n["label"] for n in g["nodes"]}
     svc.calendar.events_list = [e for e in svc.calendar.events_list if e["title"] != "Dentist"]  # Kyler deletes it on the iPhone
     assert "Dentist" not in {n["label"] for n in svc.brain_graph()["nodes"]}
+
+
+class StubSpotify:
+    connected = configured = True
+
+    def now_playing(self):
+        return {"playing": True, "text": "One More Time by Daft Punk", "title": "One More Time", "device": "PC"}
+
+    def my_playlists(self):
+        return [{"name": "Gym Hits", "uri": "spotify:playlist:1", "tracks": 40}]
+
+    def recently_played(self, limit=10):
+        return ["One More Time by Daft Punk", "Aerodynamic by Daft Punk", "Hey Jude by The Beatles"]
+
+
+def test_brain_graph_has_people_grok_music_and_telegram(tmp_path):
+    settings = Settings(token=TOKEN, data_dir=tmp_path)
+    mail = FakeMail([
+        {"uid": "1", "from": "Sam Lee <sam@example.com>", "subject": "Dinner Friday?", "date": "2026-11-30T08:00:00",
+         "snippet": "Are we still on?"},
+        {"uid": "2", "from": "Sam Lee <sam@example.com>", "subject": "Re: notes", "date": "2026-11-29T08:00:00", "snippet": "x"},
+        {"uid": "3", "from": "Deals <no-reply@shop.com>", "subject": "50% off", "date": "2026-11-29T08:00:00", "snippet": "x"},
+        {"uid": "4", "from": "Grok <reports@x.ai>", "subject": "Your weekly market report", "date": "2026-11-28T08:00:00",
+         "snippet": "Stocks rose this week."},
+    ])
+    svc = Ultron(settings, Store(), mail=mail, calendar=FakeCalendar(), spotify=StubSpotify(),
+                 weather_fn=lambda: [], news_fn=lambda: [])
+    svc.calendar.events_list.append({"uid": "d", "title": "Dinner with Sam", "start": "2026-12-04T19:00:00-08:00",
+                                     "end": "2026-12-04T21:00:00-08:00"})
+    svc.notes_action("create", "School/MATH 241/MATH 241", "Class hub.")
+    svc.notes_action("create", "Personal/Gym routine", "Legs on Monday.")
+    svc.store.add_message("telegram", "user", "what's due in MATH 241 this week?")
+    svc.store.add_message("telegram", "assistant", "Homework 9 is due tomorrow.")
+    g = svc.brain_graph()
+    by_label = {n["label"]: n for n in g["nodes"]}
+    pairs = {(l["source"], l["target"]) for l in g["links"]}
+    sam = by_label["Sam Lee"]
+    assert sam["kind"] == "contact" and sam["text"].startswith("2 recent emails") and "Dinner Friday?" in sam["text"]
+    assert (sam["id"], by_label["Dinner with Sam"]["id"]) in pairs  # a contact links to events naming them
+    assert "Deals" not in by_label  # no-reply senders aren't people
+    report = by_label["Your weekly market report"]
+    assert report["kind"] == "report" and "Stocks rose" in report["text"] and ("grok:", report["id"]) in pairs
+    gym = by_label["Gym Hits"]
+    assert ("sp:", gym["id"]) in pairs and (gym["id"], "Personal/Gym routine.md") in pairs
+    assert "Now playing: One More Time" in by_label and "Aerodynamic" in by_label["Daft Punk"]["text"]
+    chat = next(n for n in g["nodes"] if n["kind"] == "chat")
+    assert "Homework 9 is due tomorrow." in chat["text"] and ("School/MATH 241/MATH 241.md", chat["id"]) in pairs
+
+
+def test_a_slow_or_broken_source_never_breaks_the_brain(tmp_path, monkeypatch):
+    import ultron.brain_sources as bs
+
+    _, svc = make(tmp_path)
+    svc.notes.ensure()
+
+    def boom(*a, **k):
+        raise RuntimeError("iCloud is down")
+
+    svc.mail.list_messages = boom
+    monkeypatch.setattr(svc, "calendar_events", lambda **k: __import__("time").sleep(0.5) or [])
+    monkeypatch.setattr(bs, "FETCH_TIMEOUT", 0.1)
+    g = svc.brain_graph()
+    assert g["nodes"] and not any(n["kind"] in ("contact", "event") for n in g["nodes"])
+
+
+def test_canvas_grades_are_their_own_nodes(tmp_path):
+    import httpx
+    from test_canvas import NOW, FakeCanvasApi
+
+    from ultron.canvas import Canvas
+
+    settings = Settings(token=TOKEN, data_dir=tmp_path, canvas_url="canvas.uoregon.edu", canvas_token="tok")
+    cv = Canvas(settings, http=httpx.Client(transport=httpx.MockTransport(FakeCanvasApi())))
+    cv.now = lambda: NOW
+    svc = Ultron(settings, Store(), mail=FakeMail(), calendar=FakeCalendar(), canvas=cv,
+                 weather_fn=lambda: [], news_fn=lambda: [])
+    labels = {n["label"]: n for n in svc.brain_graph()["nodes"]}
+    assert labels["WR 121 grade: A"]["kind"] == "grade" and "93.5%" in labels["WR 121 grade: A"]["text"]
+    assert labels["Essay 1: 45/50"]["text"].endswith("45 out of 50.")
