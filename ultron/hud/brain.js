@@ -328,7 +328,11 @@
       for (const [q, ms] of [["show me my brain", 4500], ["show me MATH 241", 7000], ["read me chain rule", 9000], ["show me everything", 3500], ["close it", 2500]]) {
         handle(q); await wait(ms); }
       const d = frames.slice(1).map((t, i) => t - frames[i]).sort((a, b) => a - b);
-      console.log("[brain demo] frames", d.length, "median ms", d[d.length >> 1]?.toFixed(1), "p95 ms", d[Math.floor(d.length * .95)]?.toFixed(1), "max ms", d[d.length - 1]?.toFixed(1)); };
+      const pct = (q) => +(d[Math.min(d.length - 1, Math.floor(d.length * q))] || 0).toFixed(1);
+      const perf = { frames: d.length, median_ms: pct(0.5), p95_ms: pct(0.95), max_ms: pct(1), janky: d.filter(x => x > 50).length,
+                     screen: `${innerWidth}x${innerHeight}@${devicePixelRatio}`, agent: navigator.userAgent };
+      console.log("[brain demo]", JSON.stringify(perf));
+      try { await window.__hud.api("/hud/api/brain/perf", { method: "POST", body: JSON.stringify(perf) }); } catch {} };   // so a cloud thread can read the PC's timings
     addEventListener("load", go);
   }
 

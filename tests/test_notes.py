@@ -205,3 +205,13 @@ def test_brain_graph_without_canvas_or_when_canvas_fails(tmp_path):
     svc.notes.ensure()
     g = svc.brain_graph()  # an expired Canvas token never breaks the brain view
     assert g["nodes"] and not any(n["id"].startswith("canvas:") for n in g["nodes"])
+
+
+def test_brain_demo_timings_can_be_read_back(tmp_path):
+    settings, svc = make(tmp_path)
+    h = {"Authorization": f"Bearer {TOKEN}"}
+    with TestClient(create_app(settings, svc, Brain(svc))) as c:
+        assert c.post("/hud/api/brain/perf", json={"frames": 9}).status_code == 401
+        c.post("/hud/api/brain/perf", json={"frames": 1800, "median_ms": 16.7, "p95_ms": 17.1, "max_ms": 33, "janky": 0, "x": 1}, headers=h)
+        run = c.get("/hud/api/brain/perf", headers=h).json()["runs"][0]
+        assert run["median_ms"] == 16.7 and "x" not in run
