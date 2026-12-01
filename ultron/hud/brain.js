@@ -79,7 +79,7 @@
   // ---------------------------------------------------------------- data
   const isHub = (n) => n.kind === "folder" || n.hub;
   // each source gets its own warm tint, so notes, school, calendar, people and music read apart at a glance
-  const TINT = { memory: "#ff9a7a", grade: "#ffc890", event: "#ff8fae", contact: "#ffa3c4", report: "#ffd27a", music: "#ff8a70", chat: "#ffb3b3" };
+  const TINT = { memory: "#ff9a7a", grade: "#ffc890", event: "#ff8fae", contact: "#ffa3c4", report: "#ffd27a", music: "#ff8a70", chat: "#ffb3b3", file: "#e8a598", pcfolder: "#ff7f66" };
   const rad = (n) => (isHub(n) ? 6 : 3) + Math.sqrt(n.deg || 1) * 2.4;
   async function loadGraph() {
     const g = await window.__hud.api("/hud/api/brain");

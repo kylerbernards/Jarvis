@@ -309,3 +309,40 @@ def test_canvas_grades_are_their_own_nodes(tmp_path):
     labels = {n["label"]: n for n in svc.brain_graph()["nodes"]}
     assert labels["WR 121 grade: A"]["kind"] == "grade" and "93.5%" in labels["WR 121 grade: A"]["text"]
     assert labels["Essay 1: 45/50"]["text"].endswith("45 out of 50.")
+
+
+def test_brain_graph_maps_pc_files_by_name_only(tmp_path):
+    import json as _json
+
+    _, svc = make(tmp_path)
+    svc.notes_action("create", "School/MATH 241/MATH 241", "Class hub.")
+    calls = []
+
+    class StubPc:
+        def online(self):
+            return True
+
+        def run(self, action, args, wait=15):
+            calls.append(action)
+            return _json.dumps({"folders": [{"name": "Documents (OneDrive)", "items": [
+                {"name": "MATH 241", "dir": True, "items": [{"name": "Midterm review.pdf", "dir": False}]},
+                {"name": "Resume.docx", "dir": False}]}], "count": 4, "capped": False})
+
+    svc.pc = StubPc()
+    g = svc.brain_graph()
+    by_id = {n["id"]: n for n in g["nodes"]}
+    pairs = {(l["source"], l["target"]) for l in g["links"]}
+    folder = by_id["pc:Documents (OneDrive)/MATH 241"]
+    assert folder["kind"] == "pcfolder" and "Midterm review.pdf" in folder["text"]
+    assert by_id["pc:Documents (OneDrive)/Resume.docx"]["kind"] == "file"
+    assert ("School/MATH 241/MATH 241.md", folder["id"]) in pairs  # the class links to its PC folder
+    svc.brain_graph()
+    assert calls == ["map_files"]  # cached, so the PC isn't asked on every open
+
+    class OfflinePc(StubPc):
+        def run(self, action, args, wait=15):
+            return "The PC isn't connected right now."
+
+    _, svc2 = make(tmp_path / "b")
+    svc2.pc = OfflinePc()
+    assert not any(n["id"].startswith("pc:") for n in svc2.brain_graph()["nodes"])

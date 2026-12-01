@@ -21,6 +21,8 @@ log = logging.getLogger(__name__)
 FETCH_TIMEOUT = 10  # seconds the brain waits for the slowest source
 MAIL_TTL = 600      # email contacts don't need to be fresher than 10 minutes
 SPOTIFY_TTL = 180
+PC_TTL = 1800       # file names on the PC change slowly
+PC_MAX_NODES = 150
 AUTOMATED = re.compile(r"no-?reply|do-?not-?reply|notifications?@|mailer-daemon|newsletter|marketing|"
                        r"^(info|news|alerts?|support|hello|team|billing|receipts?|updates?)@", re.I)
 GROK = re.compile(r"\bgrok\b|x\.ai\b", re.I)
@@ -70,6 +72,8 @@ def fetch(svc: Any) -> dict:
         jobs["spotify"] = lambda: _cached(svc, "spotify", SPOTIFY_TTL, lambda: {
             "now": svc.spotify.now_playing(), "playlists": svc.spotify.my_playlists(),
             "recent": svc.spotify.recently_played(20)})
+    if svc.pc.online():
+        jobs["pc"] = lambda: _cached(svc, "pc", PC_TTL, lambda: _pc_map(svc))
     out: dict[str, Any] = {}
     pool = ThreadPoolExecutor(max_workers=len(jobs))
     futures = {pool.submit(fn): name for name, fn in jobs.items()}
@@ -86,7 +90,7 @@ def fetch(svc: Any) -> dict:
 def build(svc: Any, g: dict) -> dict:
     data = fetch(svc)
     for name, step in (("Canvas", _canvas), ("calendar", _calendar), ("email", _mail),
-                       ("Spotify", _spotify), ("Telegram", _telegram)):
+                       ("Spotify", _spotify), ("Telegram", _telegram), ("PC files", _pc_files)):
         try:
             step(svc, g, data)
         except Exception:
@@ -98,7 +102,7 @@ def _hubs(g: dict, min_len: int = 4) -> list[tuple[str, str]]:
     """(squashed label, id) of classes and folders, for linking things that mention them."""
     return [(_squash(n["label"]), n["id"]) for n in g["nodes"]
             if (n["kind"] in ("folder", "course") or n.get("hub"))
-            and not str(n["id"]).endswith(":") and not str(n["id"]).startswith(("mem:", "cal:", "mail:", "sp:", "tg:"))
+            and not str(n["id"]).endswith(":") and not str(n["id"]).startswith(("mem:", "cal:", "mail:", "sp:", "tg:", "pc:"))
             and len(_squash(n["label"])) >= min_len]
 
 
@@ -321,3 +325,57 @@ def _telegram(svc: Any, g: dict, data: dict) -> None:
                            "text": (f"On {day}. " if day else "") + text})
         g["links"].append({"source": hub, "target": tid})
         _link_mentions(g, tid, q["content"], hubs, limit=1)
+
+
+def _pc_map(svc: Any) -> dict:
+    """Folder and file names (never contents) from the PC's Desktop, Documents and Downloads,
+    via the read-only map_files PC action."""
+    import json
+
+    raw = svc.pc.run("map_files", {"target": "", "value": 300, "destination": ""}, wait=8)
+    data = json.loads(raw)  # an offline or refused PC answers with a sentence, which is skipped
+    if not isinstance(data, dict) or "folders" not in data:
+        raise ValueError("unexpected map_files answer")
+    return data
+
+
+def _pc_files(svc: Any, g: dict, data: dict) -> None:
+    pc = data.get("pc")
+    if not pc or not pc.get("folders"):
+        return
+    hub = "pc:"
+    g["nodes"].append({"id": hub, "label": "PC files", "kind": "folder", "folder": ""})
+    hubs, made = _hubs(g), 0
+    for top in pc["folders"]:
+        name = top.get("name") or "Folder"
+        tid = f"pc:{name}"
+        items = top.get("items") or []
+        g["nodes"].append({"id": tid, "label": name, "kind": "pcfolder", "hub": True, "folder": "PC files",
+                           "text": f"{name} on your PC has {len(items)} item{'s' if len(items) != 1 else ''} at the top level."})
+        g["links"].append({"source": hub, "target": tid})
+        for it in items:
+            if made >= PC_MAX_NODES:
+                return
+            made += 1
+            iid = f"{tid}/{it.get('name')}"
+            kids = it.get("items") or []
+            if it.get("dir"):
+                text = f"A folder in {name}" + (f" with {len(kids)} item{'s' if len(kids) != 1 else ''}: " + ", ".join(k.get("name", "") for k in kids[:8]) + ("…" if len(kids) > 8 else "") if kids else "") + "."
+            else:
+                text = f"A file in {name}."
+            g["nodes"].append({"id": iid, "label": _short(it.get("name") or "?", 36), "kind": "pcfolder" if it.get("dir") else "file",
+                               "folder": f"PC / {name}", "text": text})
+            g["links"].append({"source": tid, "target": iid})
+            _link_mentions(g, iid, it.get("name") or "", hubs, limit=1)
+            for k in kids:
+                if made >= PC_MAX_NODES:
+                    return
+                if not _squash(k.get("name", "")):
+                    continue
+                kid_id = f"{iid}/{k.get('name')}"
+                made += 1
+                g["nodes"].append({"id": kid_id, "label": _short(k.get("name") or "?", 36), "kind": "pcfolder" if k.get("dir") else "file",
+                                   "folder": f"PC / {name} / {it.get('name')}",
+                                   "text": f"A {'folder' if k.get('dir') else 'file'} in {name} / {it.get('name')}."})
+                g["links"].append({"source": iid, "target": kid_id})
+                _link_mentions(g, kid_id, k.get("name") or "", hubs, limit=1)
