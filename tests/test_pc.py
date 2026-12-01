@@ -315,11 +315,22 @@ def test_map_files_lists_names_only_two_levels_and_capped(home):
     pc = FakePC(home)
     data = json.loads(pc.run("map_files", {}))
     folders = {f["name"]: f["items"] for f in data["folders"]}
-    assert set(folders) == {"Desktop", "Documents", "Downloads"}
+    assert set(folders) == {"Desktop", "Documents", "Downloads", "Documents (OneDrive)"}
     school = next(i for i in folders["Documents"] if i["name"] == "School")
     assert {"name": "WR 121", "dir": True} in school["items"]  # second level: names, no deeper
     text = json.dumps(data)
     assert "deep.txt" not in text and "secret contents" not in text and ".hidden" not in text
-    assert "AppData" not in text and "OneDrive" not in text
+    assert "AppData" not in text
     capped = json.loads(pc.run("map_files", {"value": 2}))
     assert capped["count"] == 2 and capped["capped"]
+
+
+def test_map_files_finds_a_desktop_kept_in_onedrive(tmp_path):
+    import json
+
+    h = tmp_path / "kyler"
+    (h / "OneDrive/Desktop/Homework").mkdir(parents=True)
+    (h / "Documents").mkdir()
+    data = json.loads(FakePC(h).run("map_files", {}))
+    folders = {f["name"]: f["items"] for f in data["folders"]}
+    assert folders["Desktop (OneDrive)"] == [{"name": "Homework", "dir": True, "items": []}]
