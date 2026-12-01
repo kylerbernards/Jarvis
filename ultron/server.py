@@ -311,6 +311,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
                              "linked": bool(telegram.owner_chat(settings, svc.store))},
                 "spotify": {"keys": svc.spotify.configured, "linked": svc.spotify.connected},
                 "canvas": svc.canvas.status(),
+                "obsidian": svc.notes.status(),
                 "voice": bool(settings.elevenlabs_api_key),
                 "voice_error": voice.last_error,
                 "voice_ok": voice.ok,
@@ -463,6 +464,13 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
     app.include_router(build_router(oauth))
     app.mount(f"/mcp/{settings.token}", mcp_app)  # old style: key in the link
     app.mount("/mcp", RequireBearer(mcp_app, oauth))  # Claude app connector, signs in with OAuth
+    try:  # Obsidian sync (Remotely Save over WebDAV); never let it stop the rest of Ultron
+        from .notes_dav import DAV_PREFIX, build_dav_app
+
+        app.mount(DAV_PREFIX, build_dav_app(settings, svc.notes))
+        svc.sync_memory_note()
+    except Exception as exc:
+        svc.store.audit("ultron", "tool_error", f"obsidian webdav: {exc}")
     app.add_middleware(AddMcpSlash, prefixes=(f"/mcp/{settings.token}", "/mcp"))
     return app
 

@@ -12,6 +12,8 @@ dependencies = [
   "uvicorn>=0.30",
   "httpx>=0.28",
   "twilio>=9",
+  "wsgidav>=4.3",
+  "a2wsgi>=1.10",
 ]
 
 [project.optional-dependencies]
