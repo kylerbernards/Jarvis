@@ -59,6 +59,11 @@ def create_bridge(svc: Ultron, brain: Brain) -> MCPServer:
         return _j(svc.bot_reports(limit))
 
     @mcp.tool(annotations=READ)
+    def trade_history(bot: str = "", limit: int = 50) -> str:
+        """Kyler's remembered Grok bot trades, newest first. Read-only."""
+        return _j(svc.trade_history(bot, limit))
+
+    @mcp.tool(annotations=READ)
     def read_email(uid: str, folder: str = "INBOX") -> str:
         """Read one email in full by uid."""
         return _j(svc.read_email(uid, folder))

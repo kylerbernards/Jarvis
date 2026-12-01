@@ -164,10 +164,27 @@ def test_bot_reports_only_returns_grok_report_mail_newest_first():
     from tests.fakes import FakeMail
     from ultron.services import Ultron
     row = {"from": "bot", "to": "k", "unread": True, "snippet": "", "body": ""}
+    from ultron.store import Store
     svc = Ultron.__new__(Ultron)
+    svc.store = Store()
     svc._mail = FakeMail([
         {**row, "uid": "1", "subject": "Grok bot report", "date": "2026-11-30T08:00:00", "body": "old"},
         {**row, "uid": "2", "subject": "Grok bot report", "date": "2026-12-01T08:00:00", "body": "new"},
         {**row, "uid": "3", "subject": "Dinner", "date": "2026-12-02T08:00:00", "body": "x"}])
     out = svc.bot_reports(1)
     assert len(out) == 1 and out[0]["text"] == "new"
+
+
+def test_trades_are_remembered_once_and_raw_report_kept():
+    from tests.fakes import FakeMail
+    from ultron.services import Ultron
+    from ultron.store import Store
+    svc = Ultron.__new__(Ultron)
+    svc.store = Store()
+    t = {"ts": "2026-12-01T09:00", "bot": "Alpha", "asset": "BTC", "side": "buy", "size": "0.1", "price": "90000"}
+    assert svc.log_trades([t, dict(t), {"bot": "x"}]).startswith("Saved 1 new")
+    assert svc.log_trades([t]).startswith("Saved 0 new")
+    assert [r["asset"] for r in svc.trade_history("alp")] == ["BTC"]
+    svc.store.log_report("Junk/1", "d", "Grok bot report", "text")
+    svc.store.log_report("Junk/1", "d", "Grok bot report", "text")
+    assert len(svc.store._all("SELECT * FROM bot_report_log")) == 1
