@@ -808,6 +808,13 @@ function greeting() {
 const BOOT_QS = new URLSearchParams(location.search), BOOT_ONLY = BOOT_QS.has("bootonly"), SKIP_BOOT = BOOT_QS.has("live");
 const LIVE_HOLD = performance.now() / 1000 + 1.6;   // stay white while the start-up window hands over, then fade in
 if (SKIP_BOOT) $("whiteout").style.opacity = 1;
+let liveFaded = false;
+function revealLive() {   // the interface is already running under the white: fade it in and greet
+  document.documentElement.classList.remove("boot-live");
+  setTimeout(() => say(greeting() + ". All systems are online. What can I help you with, sir?"), 700);
+  const w = $("whiteout"), fade = SKIP_BOOT ? 1.4 : 0.9; w.style.transition = `opacity ${fade}s ease-out`; requestAnimationFrame(() => { w.style.opacity = 0; });
+  setTimeout(() => { w.style.transition = ""; }, fade * 1000 + 50);
+}
 function frame(nowMs) {
   const now = nowMs / 1000, dt = Math.min(now - last, 0.05), t = now - t0; last = now;
   if (SKIP_BOOT && !revealed && onlineAt === null && now >= LIVE_HOLD) {
@@ -815,6 +822,14 @@ function frame(nowMs) {
     settleFrom = [...gyros, tumbleA, tumbleB].map(g => ({ x: wrap(g.rotation.x), y: wrap(g.rotation.y) }));
   }
   if (LAB && !revealed) { revealed = true; goLive(); $("ui").hidden = false; $("whiteout").style.opacity = 0; mode = "interface"; renderPass.scene = burstScene; renderPass.camera = burstCam; layoutBurst(); }
+  // Smooth hand-over (Kyler 2026-11-30 "make the transition smoother"): after the see-through start-up the
+  // interface starts running straight away, hidden under the white, so its first slow frames (shader set-up)
+  // happen while nothing is visible. The fade itself (when, how long) is unchanged.
+  if (SKIP_BOOT && !revealed) {
+    revealed = true; goLive(); $("ui").hidden = false;
+    mode = "interface"; renderPass.scene = burstScene; renderPass.camera = burstCam; layoutBurst();
+  }
+  if (SKIP_BOOT && !liveFaded && now >= LIVE_HOLD) { liveFaded = true; revealLive(); }
   if (mode === "interface") { if (!window.__frozen) burstFrame(now, dt); else composer.render(); requestAnimationFrame(frame); return; }
   const speed = reduceMotion ? 0.35 : 1;
   const p = Math.min(t / LOAD_SECONDS, 1);
