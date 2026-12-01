@@ -380,10 +380,12 @@ composer.addPass(new OutputPass());
 // so the dial and its glow float over whatever is already on the screen.
 // In the PC's see-through window (?overlay) anything half see-through shows as a dark smudge, so there the
 // dial is either solid or not drawn at all (uHard): sharp lines, no haze.
+// With ?solid (uFace) anything the dial draws counts as solid, over a dark face (Kyler 2026-12-01: too see-through).
+const SOLID_FACE = /[?&]overlay(&|$)/.test(location.search) && /[?&]solid(&|$)/.test(location.search);   // being tested (Kyler 2026-12-01)
 const seeThrough = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, uSolid: { value: 0 }, uHard: { value: /[?&]overlay(&|$)/.test(location.search) ? 1 : 0 } },
+  uniforms: { tDiffuse: { value: null }, uSolid: { value: 0 }, uHard: { value: /[?&]overlay(&|$)/.test(location.search) ? 1 : 0 }, uFace: { value: SOLID_FACE ? 1 : 0 } },
   vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
-  fragmentShader: "uniform sampler2D tDiffuse; uniform float uSolid; uniform float uHard; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); float m = max(max(c.r, c.g), c.b); float a = mix(clamp((m - .04) * 2.4, 0., 1.), clamp((m - .22) * 8., 0., 1.), uHard); gl_FragColor = vec4(min(c.rgb, vec3(1.)), mix(a, 1., uSolid)); }"
+  fragmentShader: "uniform sampler2D tDiffuse; uniform float uSolid; uniform float uHard; uniform float uFace; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); float m = max(max(c.r, c.g), c.b); float a = mix(clamp((m - .04) * 2.4, 0., 1.), mix(clamp((m - .22) * 8., 0., 1.), step(.035, m), uFace), uHard); gl_FragColor = vec4(min(c.rgb, vec3(1.)), mix(a, 1., uSolid)); }"
 });
 composer.addPass(seeThrough);
 
@@ -412,6 +414,9 @@ scene.add(core);
 const light = new THREE.PointLight(0xffffff, 60, 40, 1.6);
 light.position.set(0, 0, 3); core.add(light);
 scene.add(new THREE.AmbientLight(0xffffff, 0.15));
+
+// PC see-through window only: a dark solid face behind the dial, so it reads clearly over any window (Kyler 2026-12-01)
+if (SOLID_FACE) { const face = new THREE.Mesh(new THREE.CircleGeometry(9.7, 120), new THREE.MeshBasicMaterial({ color: 0x0d080a })); face.position.z = -0.7; core.add(face); }
 
 // ---------- A. outer housing: 20 armoured segments, some labelled ----------
 const housing = new THREE.Group(); core.add(housing);
