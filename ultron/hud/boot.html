@@ -665,19 +665,31 @@ let mode = "boot";
 
 // ---------- layout ----------
 const camBase = new THREE.Vector3(), lookAt = new THREE.Vector3();
+// PC see-through window only, being tested (Kyler 2026-12-01: the dial sat high and a little left): dial exactly centred
+const CENTER_DIAL = /[?&]overlay(&|$)/.test(location.search) && /[?&]center(&|$)/.test(location.search);
 const DIVE_AFTER = 3, DIVE_SECONDS = 1.8, BOOT_SHRINK = 4;
 function resize() {
   const w = innerWidth, h = innerHeight, aspect = w / h;
   renderer.setSize(w, h, false); composer.setSize(w, h); bloom.setSize(w, h); bloom.radius = w < 600 ? 0.3 : 0.5;
   camera.aspect = aspect;
   const fit = (innerWidth < 600 ? 10.6 : 12.4) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  const lift = innerWidth < 600 ? 1.2 : 1.9;
-  camBase.set(0, -lift, (fit / Math.min(1, aspect) + 2) * BOOT_SHRINK);   // Kyler: smaller start-up dial
+  const baseLift = innerWidth < 600 ? 1.2 : 1.9, lift = CENTER_DIAL ? 0 : baseLift;
+  const camZ = (fit / Math.min(1, aspect) + 2) * BOOT_SHRINK;
+  camBase.set(0, -lift, camZ);   // Kyler: smaller start-up dial
   camera.position.copy(camBase);
   camera.lookAt(0, -lift, 0);
   camera.updateProjectionMatrix();
+  if (CENTER_DIAL) {   // the dial sits exactly mid-screen; the caption moves down by the same amount to keep its gap under it
+    const shift = baseLift / (2 * camZ * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+    document.querySelector(".caption").style.top = (58 + shift * 100).toFixed(2) + "vh";
+  }
 }
 addEventListener("resize", () => { resize(); if (mode === "interface") layoutBurst(); }); resize();
+if (CENTER_DIAL && /[?&]diag(&|$)/.test(location.search)) setTimeout(() => {   // test only: where the dial really is, in this window's pixels
+  const v = new THREE.Vector3(0, 0, 0).project(camera);
+  try { window.pywebview.api.diag(JSON.stringify({ iw: innerWidth, ih: innerHeight, dpr: devicePixelRatio, sw: screen.width, sh: screen.height,
+    dialX: +((v.x + 1) / 2 * innerWidth).toFixed(1), dialY: +((1 - v.y) / 2 * innerHeight).toFixed(1) })); } catch {}
+}, 5000);
 
 // ---------- sequence ----------
 const wrap = (a) => ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
