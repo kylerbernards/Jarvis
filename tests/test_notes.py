@@ -396,3 +396,13 @@ def test_brain_graph_shows_weather_and_headlines(tmp_path):
     wx = next(n for n in g["nodes"] if n["id"] == "wx:0")
     assert wx["day"] == "Thursday" and wx["temp"] == "48\u00b0F" and wx["sky"] == "Rain"  # the timeline places weather by day
     assert by["news:0"]["kind"] == "news" and ("news:", "news:0") in pairs
+
+
+def test_galaxy_view_is_wired_in():
+    """Kyler approved the galaxy (black hole, spinnable 3D) as the brain view: "pull up my galaxy" opens it,
+    and the old brain phrases still do. If this fails, the change undid the approved galaxy."""
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "ultron" / "hud" / "brain.js").read_text(encoding="utf-8")
+    assert "galaxy" in js.split("const OPEN =")[1].split("\n")[0] and "brain" in js.split("const OPEN =")[1].split("\n")[0]
+    for needle in ("renderBH", "shootingStars", "Qs = Math.max(0.5", "window.__brain = {"):
+        assert needle in js, needle

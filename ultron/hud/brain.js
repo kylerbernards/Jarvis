@@ -7,18 +7,17 @@
   "use strict";
   const D3 = "https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js";
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const OPEN = /\b(show|open|pull up|bring up|display|let me see|take me to|go to)\b[^.?!]*\b(brain|neural map|mind ?map|knowledge graph|notes? (graph|map|web)|graph of my notes|obsidian graph)\b/i;
+  const OPEN = /\b(show|open|pull up|bring up|display|let me see|take me to|go to)\b[^.?!]*\b(brain|galaxy|universe|black hole|neural map|mind ?map|knowledge graph|notes? (graph|map|web)|graph of my notes|obsidian graph)\b/i;
   const CLOSE = /\b(close( it| that| this| the brain| my brain)?|exit|hide (it|this|that|the brain|my brain)|leave|that'?s (all|enough)|i'?m (done|good)|go home|back to (normal|home|the interface))\b/i;
   const BACK = /^(ok(ay)?,? )?(go )?back\b|\bprevious( one)?\b|\bgo back\b/i;
   const ZIN = /\bzoom(ed)? in\b|\b(closer|bigger)\b/i, ZOUT = /\bzoom(ed)? out\b|\b(further|farther|smaller)\b/i;
-  const ALL = /\b(everything|whole (thing|brain)|all (of )?(it|them|my notes)|overview|full view|reset( the view)?)\b/i;
+  const ALL = /\b(everything|whole (thing|brain|galaxy)|all (of )?(it|them|my notes)|overview|full view|reset( the view)?|re-?center)\b/i;
   const WEEK = /\b(this week|my week|the week( ahead)?|week ahead|timeline|next (few )?days|coming days)\b/i;
   const DAYQ = /\b(today|tomorrow|(?:on )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday))\b/i;
   const STOP = /^(ok(ay)?,? )?(stop|stop (reading|talking)|quiet|enough|skip( it)?)\b/i;
   const PICK = /^(?:.*?\b)?(?:show me|go to|focus on|open|read(?: me)?|pull up|bring up|what'?s in|what is in|what does|tell me about|zoom (?:in )?(?:on|to)|take me to|find|look at)\s+(?:my |the |a )?(.+?)(?:\s+(?:notes?|folder|class|say|says))?[.?!]*$/i;
 
   let G = null, open = false, sim = null, focus = null, hover = null, history = [], els = null, lastFrame = 0, raf = 0, opened = 0;
-  const cam = { x: 0, y: 0, k: 1 }, goal = { x: 0, y: 0, k: 1 };
   let W = 0, H = 0, dpr = 1, closing = false;
 
   // ---------------------------------------------------------------- look
@@ -27,6 +26,7 @@
   #brain.on { opacity: 1; pointer-events: auto; }
   #brain canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
   #brain canvas:active { cursor: grabbing; }
+  #brain canvas.gl { pointer-events: none; cursor: default; }
   #brain canvas { transition: opacity .5s cubic-bezier(.2,.7,.2,1); }
   #brain.wk canvas { opacity: 0; pointer-events: none; }
   #brain .bt { position: absolute; top: calc(52px + env(safe-area-inset-top, 0px)); left: max(16px, env(safe-area-inset-left, 0px));
@@ -82,9 +82,9 @@
     if (els) return els;
     const st = document.createElement("style"); st.textContent = css; document.head.appendChild(st);
     const root = document.createElement("div"); root.id = "brain"; root.setAttribute("aria-label", "Your notes as a map");
-    root.innerHTML = `<canvas></canvas><div class="bt">Neural map<br><span class="ct"></span><br><i class="md">Overview</i></div><aside class="bn" aria-live="polite"></aside><section class="tl" aria-label="This week"></section><div class="th">"Show me this week" · "Show me Thursday" · "What's due tomorrow" · "Back to the map"</div>`;
+    root.innerHTML = `<canvas class="gl"></canvas><canvas class="main"></canvas><div class="bt">Galaxy<br><span class="ct"></span><br><i class="md">Overview</i></div><aside class="bn" aria-live="polite"></aside><section class="tl" aria-label="This week"></section><div class="th">"Show me this week" · "Show me Thursday" · "What's due tomorrow" · "Back to the map"</div>`;
     document.body.appendChild(root);
-    els = { root, canvas: root.querySelector("canvas"), ctx: root.querySelector("canvas").getContext("2d"),
+    els = { root, gl: root.querySelector("canvas.gl"), canvas: root.querySelector("canvas.main"), ctx: root.querySelector("canvas.main").getContext("2d"),
       count: root.querySelector(".ct"), mode: root.querySelector(".md"), panel: root.querySelector(".bn"), tl: root.querySelector(".tl"), th: root.querySelector(".th") };
     wirePointer();
     addEventListener("resize", size);
@@ -115,51 +115,166 @@
   function neighbors(n) { const s = new Set([n]); if (!G) return s;
     G.links.forEach(l => { if (l.source === n) s.add(l.target); if (l.target === n) s.add(l.source); }); return s; }
 
-  // ---------------------------------------------------------------- drawing (eased every frame, the same speed at 60, 120 or 144 Hz)
+  // ---------------------------------------------------------------- the galaxy (3D, drawn every frame)
+  // Light is bent around the black hole by a WebGL ray-tracer (see FS); the stars, links and labels are drawn on top.
   const ease = (rate, dt) => reduce ? 1 : 1 - Math.pow(1 - rate, dt / 16.67);
+  const V = { yaw: 0.6, pitch: 0.2, zoom: 1.15, fx: 0, fy: 0, fz: 0 }, T = { yaw: 0.6, pitch: 0.2, zoom: 1.15, fx: 0, fy: 0, fz: 0 };
+  let mom = 0, momP = 0, spin = 0.0016, Qs = 1, ema = 16.7, slowFor = 0, cool = 0, rmax = 300, DUST = [], GLOW = [], SS = [], nextSS = 0, sprites = {};
+  const wrapNear = (v, ref) => ref + 6.2832 * Math.round((v - ref) / 6.2832);
+  const hashf = (s) => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return ((h >>> 0) % 10000) / 10000; };
+  let rs = 11; const rnd = () => (rs = (rs * 16807) % 2147483647) / 2147483647;
+  const BHR = 20;   // black hole radius, in world units
+  function proj(x, y, z) {
+    x -= V.fx; y -= V.fy; z -= V.fz;
+    const cy = Math.cos(V.yaw), sy = Math.sin(V.yaw), cp = Math.cos(V.pitch), sp = Math.sin(V.pitch);
+    const x1 = x * cy - z * sy, z1 = x * sy + z * cy, y1 = y * cp - z1 * sp, z2 = y * sp + z1 * cp;
+    const f = 900 / (900 + z2 * 0.9 + 380 / V.zoom), k = V.zoom * f * Math.min(W, H) / 820;
+    return { X: W / 2 + x1 * k * 1.25, Y: H / 2 + y1 * k * 1.25, d: z2, k };
+  }
+  // turn the settled 2D map into a galaxy: nodes keep their neighbours but sit in a disc around the hole
+  function layout() {
+    rmax = 200;
+    const rs2 = G.nodes.map(n => Math.hypot(n.x, n.y)).sort((a, b) => a - b), r97 = rs2[Math.floor(rs2.length * 0.97)] || 1, sc = Math.min(1.1, 380 / Math.max(1, r97));   // keep the galaxy a sensible size however spread the map is
+    for (const n of G.nodes) { const r = Math.hypot(n.x, n.y) * sc, a = Math.atan2(n.y, n.x), rr = 140 + r * 1.2;
+      n.X = Math.cos(a) * rr; n.Z = Math.sin(a) * rr; n.Y = (hashf(n.id) - 0.5) * (30 + r * 0.06); rmax = Math.max(rmax, rr); }
+    rs = 11; DUST = []; GLOW = [];
+    const cols = ["#ffffff", "#cfe0ff", "#a9c4ff", "#ffe2c4", "#ffc79a", "#ff9f80"], arms = 4, ext = rmax * 1.25;
+    for (let i = 0; i < 1800; i++) { const r = 60 + Math.pow(rnd(), 0.75) * ext, a = (i % arms) * Math.PI * 2 / arms + r * 0.0105 + (rnd() - 0.5) * (0.5 + r * 0.0016);
+      DUST.push({ x: Math.cos(a) * r, z: Math.sin(a) * r, y: (rnd() - 0.5) * (24 + r * 0.07), b: 0.2 + rnd() * 0.7, s: rnd() < 0.06 ? 2.2 : 1.2, c: cols[Math.floor(Math.pow(rnd(), 1.4) * cols.length)] }); }
+    for (let i = 0; i < 60; i++) { const r = 70 + rnd() * ext, a = (i % arms) * Math.PI * 2 / arms + r * 0.0105 + (rnd() - 0.5) * 0.35;
+      GLOW.push({ x: Math.cos(a) * r, y: (rnd() - 0.5) * 20, z: Math.sin(a) * r, r: 30 + rnd() * 45, c: i % 3 ? "blue" : "warm" }); }
+  }
+  function sprite(color) {
+    if (sprites[color]) return sprites[color];
+    const c = document.createElement("canvas"); c.width = c.height = 64; const x = c.getContext("2d"), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, color); g.addColorStop(0.3, color + "88"); g.addColorStop(1, color + "00"); x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+    return (sprites[color] = c);
+  }
+  // ---- the black hole: every pixel's ray is traced around a Schwarzschild hole (the Interstellar look)
+  const VS = "attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}";
+  const FS = `precision highp float;uniform vec2 res,ctr;uniform float time,focal;uniform vec3 cp,cr,cu,cf;
+float hash(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+float noise(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}
+float fbm(vec3 p){float a=.5,s=0.;for(int i=0;i<7;i++){s+=a*noise(p);p*=2.03;a*=.5;}return s;}
+vec3 stars(vec3 d){vec3 col=vec3(0.);
+ for(int l=0;l<4;l++){float sc=90.+float(l)*110.;vec3 q=d*sc;vec3 id=floor(q);float h=hash(id+float(l)*13.7);
+  if(h>.91){vec3 c=fract(q)-.5;float r=length(c);float m=smoothstep(.2,.0,r)*(h-.91)*18.;vec3 tint=mix(vec3(.65,.78,1.),vec3(1.,.8,.6),hash(id+7.));col+=tint*m*(1.1-float(l)*.25);}}
+ float band=exp(-pow(d.y*3.+.2*sin(d.x*3.),2.));col+=vec3(.6,.42,.34)*band*(.03+.14*fbm(d*5.))+vec3(.2,.26,.5)*band*.04*fbm(d*13.);
+ return col;}
+void main(){vec2 p=gl_FragCoord.xy-ctr;vec3 rd=normalize(cf*focal+cr*p.x+cu*p.y);vec3 pos=cp,vel=rd;
+ vec3 hh=cross(pos,vel);float h2=dot(hh,hh);vec3 col=vec3(0.);float trans=1.;bool hit=false;float minr=99.;
+ for(int i=0;i<230;i++){float r=length(pos);minr=min(minr,r);float dt=clamp(.09*(r-.85),.025,1.6);
+  vec3 acc=-1.5*h2*pos/pow(r,5.);vel=normalize(vel+acc*dt);vec3 np=pos+vel*dt;
+  if(pos.y*np.y<0.){float t=pos.y/(pos.y-np.y);vec3 ip=mix(pos,np,t);float rr=length(ip.xz);
+   if(rr>2.9&&rr<15.){float ang=atan(ip.z,ip.x);float om=1.9*pow(rr,-1.5);vec2 dir=vec2(cos(ang-time*om),sin(ang-time*om));
+    float a2=ang-time*om-2.4*log(rr);vec2 dp=vec2(cos(a2),sin(a2));
+    float n=0.;float ww[5];ww[0]=.3;ww[1]=.26;ww[2]=.22;ww[3]=.14;ww[4]=.08;float ff[5];ff[0]=1.;ff[1]=2.3;ff[2]=5.;ff[3]=12.;ff[4]=30.;
+    for(int k=0;k<5;k++){n+=ww[k]*fbm(vec3(dp*rr*ff[k]*.42+float(k)*3.1,rr*ff[k]*.95));}
+    float rings=.92+.08*noise(vec3(rr*40.,2.,5.));float spiral=.95+.45*sin(ang*2.-time*om*2.-2.4*log(rr)*2.+rr*.6)+.2*sin(ang*3.+rr*1.1-time*om*3.);
+    float dens=clamp((n-.3)*3.4*rings*spiral+.1,0.,1.);float hot=pow(noise(vec3(rr*5.,dp*7.)),6.)*6.;
+    float tmp=pow(3./rr,.7);vec3 v=vec3(-ip.z,0.,ip.x)/rr*min(.6,sqrt(.5/(rr-.8)));
+    float g=sqrt(1.-dot(v,v))/(1.+dot(v,vel));g*=sqrt(max(.08,1.-1./rr));
+    float T=tmp*g;float I=pow(max(g,.05),3.2)*(.55+1.4*tmp+hot)*dens;
+    vec3 c=mix(vec3(.9,.18,.03),vec3(1.,.72,.38),clamp((T-.35)*1.4,0.,1.));c=mix(c,vec3(1.,.95,.85),clamp((T-.7)*1.6,0.,1.));
+    float al=clamp(dens*1.0,0.,1.)*smoothstep(2.9,3.15,rr)*smoothstep(15.,11.,rr);col+=trans*c*I*al*4.2;trans*=1.-al*.7;}}
+  if(length(np)<1.){hit=true;break;}pos=np;if(trans<.02)break;if(r>70.&&dot(pos,vel)>0.)break;}
+ if(!hit&&trans>.02)col+=trans*stars(normalize(vel));
+ col+=vec3(1.,.62,.36)*.22*exp(-pow((minr-1.55)*2.6,2.))*(hit?0.:1.);
+ col+=vec3(1.,.9,.75)*.5*exp(-pow((minr-1.5)*14.,2.))*(hit?0.:1.);
+ col=1.-exp(-col*1.1);col=pow(col,vec3(.9));gl_FragColor=vec4(col,1.);}`;
+  let GLC = null, glp = null; const glU = {};
+  function initGL() {
+    if (glp || GLC === false) return;
+    GLC = els.gl.getContext("webgl", { antialias: false, alpha: false }) || false; if (!GLC) return;
+    const sh = (t, src) => { const o = GLC.createShader(t); GLC.shaderSource(o, src); GLC.compileShader(o); return o; };
+    glp = GLC.createProgram(); GLC.attachShader(glp, sh(GLC.VERTEX_SHADER, VS)); GLC.attachShader(glp, sh(GLC.FRAGMENT_SHADER, FS)); GLC.linkProgram(glp);
+    if (!GLC.getProgramParameter(glp, GLC.LINK_STATUS)) { glp = null; GLC = false; return; }   // no WebGL shader support: the 2D galaxy still works
+    GLC.useProgram(glp); const b = GLC.createBuffer(); GLC.bindBuffer(GLC.ARRAY_BUFFER, b);
+    GLC.bufferData(GLC.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), GLC.STATIC_DRAW);
+    const a = GLC.getAttribLocation(glp, "a"); GLC.enableVertexAttribArray(a); GLC.vertexAttribPointer(a, 2, GLC.FLOAT, false, 0, 0);
+    for (const n of ["res", "ctr", "time", "focal", "cp", "cr", "cu", "cf"]) glU[n] = GLC.getUniformLocation(glp, n);
+    Qs = Math.min(2, devicePixelRatio || 1);
+  }
+  function renderBH(c0, R, now) {
+    if (!glp) return;
+    const q = Qs, w = Math.round(W * q), h = Math.round(H * q);
+    if (els.gl.width !== w || els.gl.height !== h) { els.gl.width = w; els.gl.height = h; GLC.viewport(0, 0, w, h); }
+    const cy = Math.cos(V.yaw), sy = Math.sin(V.yaw), cp = Math.cos(V.pitch), sp = Math.sin(V.pitch);
+    const f = [sy * cp, sp, cy * cp], r = [cy, 0, -sy], u = [sy * sp, -cp, cy * sp], D = 40, spx = R / 2.6 * q;
+    GLC.uniform2f(glU.res, w, h); GLC.uniform2f(glU.ctr, c0.X * q, (H - c0.Y) * q); GLC.uniform1f(glU.time, now * 0.0009); GLC.uniform1f(glU.focal, D * spx);
+    GLC.uniform3f(glU.cp, -f[0] * D, -f[1] * D, -f[2] * D); GLC.uniform3f(glU.cr, r[0], r[1], r[2]); GLC.uniform3f(glU.cu, u[0], u[1], u[2]); GLC.uniform3f(glU.cf, f[0], f[1], f[2]);
+    GLC.drawArrays(GLC.TRIANGLE_STRIP, 0, 4);
+  }
+  function shootingStars(ctx, now) {
+    if (now > nextSS) { if (nextSS) { const a = rnd() * 6.283, r = 60 + rnd() * rmax, d = rnd() * 6.283, e = (rnd() - 0.5) * 0.5, sp = 260 + rnd() * 220;
+        SS.push({ x: Math.cos(a) * r, y: (rnd() - 0.5) * 60, z: Math.sin(a) * r, dx: Math.cos(d) * Math.cos(e) * sp, dy: Math.sin(e) * sp * 0.4, dz: Math.sin(d) * Math.cos(e) * sp, t0: now, life: 900 + rnd() * 700 }); }
+      nextSS = now + 9000 + Math.random() * 16000; }
+    for (let i = SS.length - 1; i >= 0; i--) { const q = SS[i], u = (now - q.t0) / q.life; if (u > 1) { SS.splice(i, 1); continue; }
+      const sec = (now - q.t0) / 1000, hx = q.x + q.dx * sec, hy = q.y + q.dy * sec, hz = q.z + q.dz * sec, tl = 0.09;
+      const a = proj(hx, hy, hz), b = proj(hx - q.dx * tl, hy - q.dy * tl, hz - q.dz * tl), fade = Math.sin(Math.min(1, u) * Math.PI);
+      const g = ctx.createLinearGradient(a.X, a.Y, b.X, b.Y); g.addColorStop(0, `rgba(255,244,230,${0.95 * fade})`); g.addColorStop(1, "rgba(255,200,160,0)");
+      ctx.globalCompositeOperation = "lighter"; ctx.strokeStyle = g; ctx.lineWidth = 1.2; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(a.X, a.Y); ctx.lineTo(b.X, b.Y); ctx.stroke();
+      ctx.fillStyle = `rgba(255,250,240,${fade})`; ctx.fillRect(a.X - 0.8, a.Y - 0.8, 1.6, 1.6); ctx.globalCompositeOperation = "source-over"; }
+  }
   function frame(now) {
     raf = requestAnimationFrame(frame);
-    const dt = Math.min(64, now - (lastFrame || now)); lastFrame = now;
-    const e = ease(0.085, dt), ea = ease(0.12, dt);
-    cam.x += (goal.x - cam.x) * e; cam.y += (goal.y - cam.y) * e; cam.k *= Math.pow(goal.k / cam.k, ease(0.07, dt));   // zoom eases in log space, so big zoom-outs glide instead of snapping
+    const dt = Math.min(64, now - (lastFrame || now)); lastFrame = now; const dd = dt / 16.67;
+    // quality drops by itself when the PC can't keep up, so it always stays smooth
+    ema = ema * 0.92 + dt * 0.08; cool -= dt;
+    if (glp && cool <= 0 && ema > 24) { slowFor += dt; if (slowFor > 1200 && Qs > 0.5) { Qs = Math.max(0.5, Qs * 0.78); slowFor = 0; cool = 2500; ema = 16.7; } } else slowFor = 0;
+    const e = ease(0.1, dt), ea = ease(0.12, dt);
+    const calm = !focus && !els.panel.classList.contains("on") && !tlOn();
+    if (calm && !dragging) T.yaw += spin * dd;
+    if (!dragging) { T.yaw += mom * dd; T.pitch += momP * dd; const dc = Math.pow(0.95, dd); mom *= dc; momP *= dc; if (Math.abs(mom) < 1e-5) mom = 0; if (Math.abs(momP) < 1e-5) momP = 0; }
+    V.yaw += (T.yaw - V.yaw) * e; V.pitch += (T.pitch - V.pitch) * e; V.zoom *= Math.pow(T.zoom / V.zoom, ease(0.08, dt));
+    V.fx += (T.fx - V.fx) * e; V.fy += (T.fy - V.fy) * e; V.fz += (T.fz - V.fz) * e;
     const ctx = els.ctx; ctx.clearRect(0, 0, W, H);
     if (!G) return;
     const lit = focus ? neighbors(focus) : (hover ? neighbors(hover) : null);
-    const grow = reduce ? 1 : Math.min(1, (now - opened) / 900), g2 = 1 - Math.pow(1 - grow, 3);   // nodes bloom out on open
+    const grow = reduce ? 1 : Math.min(1, (now - opened) / 1100), g2 = 1 - Math.pow(1 - grow, 3);
     for (const n of G.nodes) { n.a += ((lit && !lit.has(n) ? 0.16 : 1) - n.a) * ea; n.s += ((n === focus ? 1.5 : n === hover ? 1.2 : 1) - n.s) * ea; }
-    ctx.save(); ctx.translate(W / 2, H / 2); ctx.scale(cam.k, cam.k); ctx.translate(-cam.x, -cam.y);
-    const sk = 1 / Math.sqrt(cam.k), t = now / 1000;
+    const c0 = proj(0, 0, 0), R = BHR * c0.k * 1.25;
+    renderBH(c0, R, now);
+    // galactic dust, bent around the hole, and the soft glow along the arms
+    ctx.globalCompositeOperation = "lighter";
+    for (const d of DUST) { const p = proj(d.x, d.y, d.z); let X = p.X, Y = p.Y; const dx = X - c0.X, dy = Y - c0.Y, r = Math.hypot(dx, dy) || 1;
+      if (p.d > c0.d && r < R * 7) { if (r < R * 1.05) continue; const nr = r + (R * 1.5) * (R * 1.5) / r * 0.8; X = c0.X + dx / r * nr; Y = c0.Y + dy / r * nr; }
+      ctx.globalAlpha = Math.min(1, d.b * 0.45 * (0.5 + p.k * 0.8) * g2); ctx.fillStyle = d.c; ctx.fillRect(X, Y, d.s, d.s); }
+    for (const gl of GLOW) { const p = proj(gl.x, gl.y, gl.z), rr = gl.r * p.k * 1.25 * 2; ctx.globalAlpha = 0.1 * g2; ctx.drawImage(sprite(gl.c === "blue" ? "#7896ff" : "#ff8258"), p.X - rr, p.Y - rr, rr * 2, rr * 2); }
+    ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
+    const P = new Map(G.nodes.map(n => [n, proj(n.X * g2, n.Y * g2, n.Z * g2)]));
+    const nearOf = (p) => Math.max(0, Math.min(1, (Math.hypot(p.X - c0.X, p.Y - c0.Y) - R * 1.5) / (R * 3)));
     for (const l of G.links) {
-      const a = Math.min(l.source.a, l.target.a), on = lit && lit.has(l.source) && lit.has(l.target);
-      ctx.globalAlpha = g2 * (on ? 0.8 : 0.24 * a + 0.04);
-      ctx.strokeStyle = on ? "#ff463c" : "#ff3030"; ctx.lineWidth = (on ? 1.4 : 0.8) * sk;
-      ctx.beginPath(); ctx.moveTo(l.source.x * g2, l.source.y * g2); ctx.lineTo(l.target.x * g2, l.target.y * g2); ctx.stroke();
-      if (on && !reduce) { const p = (t * 0.6 + (l.index % 5) / 5) % 1;
-        ctx.globalAlpha = g2; ctx.fillStyle = "#ffb3a0"; ctx.beginPath();
-        ctx.arc((l.source.x + (l.target.x - l.source.x) * p) * g2, (l.source.y + (l.target.y - l.source.y) * p) * g2, 1.6 * sk, 0, 6.283); ctx.fill(); }
+      const pa = P.get(l.source), pb = P.get(l.target), a = Math.min(l.source.a, l.target.a), on = lit && lit.has(l.source) && lit.has(l.target);
+      ctx.globalAlpha = g2 * (on ? 0.8 : 0.2 * a + 0.03); ctx.strokeStyle = on ? "#ffc8aa" : "#ff3c3c"; ctx.lineWidth = on ? 1.4 : 0.8;
+      ctx.beginPath(); ctx.moveTo(pa.X, pa.Y); ctx.lineTo(pb.X, pb.Y); ctx.stroke();
+      if (on && !reduce) { const p = (now / 1000 * 0.6 + (l.index % 5) / 5) % 1; ctx.globalAlpha = g2; ctx.fillStyle = "#ffb3a0"; ctx.beginPath();
+        ctx.arc(pa.X + (pb.X - pa.X) * p, pa.Y + (pb.Y - pa.Y) * p, 1.6, 0, 6.283); ctx.fill(); }
+    }
+    const order = G.nodes.map(n => ({ n, p: P.get(n) })).sort((a, b) => b.p.d - a.p.d);
+    for (const { n, p } of order) {
+      if (p.d > c0.d && Math.hypot(p.X - c0.X, p.Y - c0.Y) < R) { n.r = 0; continue; }   // behind the hole
+      const hub = isHub(n), base = hub ? 5.5 : 2.2 + Math.min(2.2, n.deg * 0.35), r = base * p.k * 1.25 * n.s * g2, near = nearOf(p);
+      n.r = r; n.sx = p.X; n.sy = p.Y; n.near = near;
+      const col = n === focus ? "#ffffff" : hub ? "#ff4a4a" : n.kind === "assignment" ? (n.missing ? "#ffd0a0" : "#ffb070") : (TINT[n.kind] || "#ff6b5a");
+      ctx.globalAlpha = Math.min(1, n.a * g2 * (0.15 + 0.85 * near) * Math.max(0.45, Math.min(1, 0.55 + p.k * 0.6)));
+      ctx.drawImage(sprite(col), p.X - r * 3, p.Y - r * 3, r * 6, r * 6);
+      ctx.beginPath(); ctx.arc(p.X, p.Y, Math.max(1.2, r * 0.55), 0, 6.283); ctx.fillStyle = "#fff"; ctx.fill();
     }
     ctx.globalAlpha = 1;
-    for (const n of G.nodes) {
-      const hub = isHub(n), r = rad(n) * n.s * g2, a = n.a * g2;
-      ctx.globalAlpha = a; ctx.shadowColor = "#ff3030"; ctx.shadowBlur = n === focus ? 28 : hub ? 16 : 8;
-      ctx.fillStyle = n === focus ? "#ffffff" : hub ? "#ff4a4a" : n.kind === "assignment" ? (n.missing ? "#ffd0a0" : "#ffb070") : (TINT[n.kind] || "#ff6b5a");
-      ctx.beginPath(); ctx.arc(n.x * g2, n.y * g2, r, 0, 6.283); ctx.fill(); ctx.shadowBlur = 0;
-      n.r = r;
-    }
-    ctx.restore(); ctx.globalAlpha = 1;
-    drawLabels(lit, g2, ea);
+    shootingStars(ctx, now);
+    drawLabels(lit, g2, ea, c0, R);
   }
 
-  // Labels are drawn on screen, most important first; one that would overlap a label already placed
-  // (or run off the screen) fades out instead of piling on top. Each label eases in and out, so nothing pops.
-  function drawLabels(lit, g2, ea) {
-    const ctx = els.ctx, zs = Math.sqrt(cam.k), placed = [];
+  // Labels: most important first; one that would overlap a label already placed (or run off the screen) fades out.
+  function drawLabels(lit, g2, ea, c0, R) {
+    const ctx = els.ctx, zs = Math.max(0.85, Math.min(1.3, Math.sqrt(V.zoom / 1.15))), placed = [];
     const rank = (n) => (n === focus ? 4 : 0) + (lit && lit.has(n) ? 2 : 0) + (isHub(n) ? 1 : 0) + n.deg / 1000;
     ctx.textAlign = "center";
     for (const n of [...G.nodes].sort((a, b) => rank(b) - rank(a))) {
-      const hub = isHub(n), size = (hub ? 13 : 11) * zs, a = n.a * g2;
-      const sx = (n.x * g2 - cam.x) * cam.k + W / 2, sy = (n.y * g2 - cam.y) * cam.k + H / 2 + (n.r || 0) * cam.k + 13 * zs;
-      let want = a > 0.4 && (hub || cam.k > 0.95 || (lit && lit.has(n)) || G.nodes.length < 40);
+      if (!n.r && n.r !== 0) continue;
+      const hub = isHub(n), size = (hub ? 13 : 11) * zs, a = n.a * g2, sx = n.sx, sy = n.sy + (n.r || 0) + 13 * zs;
+      let want = n.r > 0 && a > 0.4 && (n.near > 0.6 || n === focus) && (hub || V.zoom > 1.5 || (lit && lit.has(n)) || G.nodes.length < 40);
       ctx.font = `${hub ? 600 : 500} ${size}px "Chakra Petch", "Segoe UI", sans-serif`;
       let box = null;
       if (want) {
@@ -181,19 +296,18 @@
   // ---------------------------------------------------------------- camera
   function overview() {
     focus = null; if (!G || !G.nodes.length) return;
-    // fit the main body of the map; with many nodes, a few far strays don't shrink everything else
-    const xs = G.nodes.map(n => n.x).sort((a, b) => a - b), ys = G.nodes.map(n => n.y).sort((a, b) => a - b);
-    const cut = G.nodes.length > 30 ? Math.floor(G.nodes.length * 0.03) : 0, last = G.nodes.length - 1 - cut;
-    const x0 = xs[cut], x1 = xs[last], y0 = ys[cut], y1 = ys[last];
-    goal.x = (x0 + x1) / 2; goal.y = (y0 + y1) / 2;
-    goal.k = Math.max(0.25, Math.min((W - 120) / (x1 - x0 + 140), (H - 220) / (y1 - y0 + 120), 2.2));
+    T.fx = T.fy = T.fz = 0; T.pitch = wrapNear(V.pitch, 0.5); T.yaw = V.yaw;
+    const per = Math.min(W, H) / 820 * 1.25 * 0.72;   // about this many pixels per world unit at zoom 1
+    T.zoom = Math.max(0.3, Math.min(2.4, (Math.min(W * 0.5, H * 0.46)) / (rmax * 0.6 * per)));
     els.mode.textContent = "Overview";
   }
   function focusOn(n, withPanel) {
     if (focus && focus !== n) history.push(focus);
-    focus = n; goal.k = Math.max(goal.k, n.kind === "folder" ? 1.6 : 2.1);
-    const side = withPanel && W > 640 ? (Math.min(380, W - 32) / 2 + 12) / goal.k : 0;   // keep the dot clear of the reading panel
-    goal.x = n.x + side; goal.y = n.y; els.mode.textContent = n.label;
+    focus = n; T.zoom = Math.max(T.zoom, n.kind === "folder" ? 1.7 : 2.2);
+    const side = withPanel && W > 640 ? 0.22 : 0;   // nudge the star left of centre, clear of the reading panel
+    const cy = Math.cos(V.yaw), sy = Math.sin(V.yaw), per = Math.min(W, H) / 820 * 1.25 * 0.72 * T.zoom;
+    T.fx = n.X + cy * (side * W) / per; T.fy = n.Y; T.fz = n.Z - sy * (side * W) / per;
+    els.mode.textContent = n.label;
   }
 
   // ---------------------------------------------------------------- the reading panel
@@ -300,7 +414,7 @@
     return { cols, total };
   }
   function hideWeek() { if (!els || !tlOn()) return false; els.tl.classList.remove("on"); els.th.classList.remove("on"); els.root.classList.remove("wk"); els.mode.textContent = "Overview";
-    els.count.textContent = `${G.nodes.length} nodes · ${G.links.length} links`; return true; }
+    els.count.textContent = `${G.nodes.length} stars · ${G.links.length} links`; return true; }
   async function weekTalk(q) {
     const m = q.match(DAYQ); let pick = null;
     if (m) { const w = (m[2] || m[1]).toLowerCase(), t = new Date().getDay();
@@ -354,7 +468,7 @@
     try { await loadD3(); G = await loadGraph(); }
     catch { G = null; const t = "I couldn't load your notes just now."; await say(t); return; }
     focus = null; hover = null; history = []; closing = false;
-    els.count.textContent = `${G.nodes.length} nodes · ${G.links.length} links`.replace(/^1 nodes/, "1 node");
+    els.count.textContent = `${G.nodes.length} stars · ${G.links.length} links`.replace(/^1 nodes/, "1 node");
     els.root.querySelector(".empty")?.remove();
     if (sim) sim.stop();
     sim = d3.forceSimulation(G.nodes)
@@ -369,7 +483,7 @@
     hud.clearPanels(); hud.closeBig(); hidePanel();
     open = true; window.__brainOpen = true;
     document.querySelector(".ui")?.classList.add("brainmode");
-    overview(); cam.x = goal.x; cam.y = goal.y; cam.k = goal.k * 0.7;   // glide in from a little further out
+    layout(); initGL(); focus = null; T.fx = T.fy = T.fz = 0; V.fx = V.fy = V.fz = 0; T.pitch = V.pitch = 0.5; T.yaw = V.yaw = 0.6; overview(); V.zoom = T.zoom * 0.6; ema = 16.7; cool = 2000; nextSS = 0;   // glide in from a little further out
     opened = performance.now(); lastFrame = 0;
     if (!raf) raf = requestAnimationFrame(frame);
     requestAnimationFrame(() => els.root.classList.add("on"));
@@ -380,7 +494,7 @@
     if (n) { await wait(450); return select(n, true); }
     const folders = G.nodes.filter(x => x.kind === "folder" && !x.folder).map(x => x.label);
     const notes = G.nodes.filter(x => x.kind === "note").length;
-    await say(notes ? `Here's your brain. ${notes} note${notes === 1 ? "" : "s"} and ${G.links.length} connection${G.links.length === 1 ? "" : "s"}${folders.length ? `, across ${folders.slice(0, 4).join(", ")}` : ""}.` : "Your brain is empty so far. Ask me to save a note and it'll start growing.");
+    await say(notes ? `Here's your galaxy. ${notes} note${notes === 1 ? "" : "s"} and ${G.links.length} connection${G.links.length === 1 ? "" : "s"}${folders.length ? `, across ${folders.slice(0, 4).join(", ")}` : ""}.` : "Your galaxy is empty so far. Ask me to save a note and it'll start growing.");
   }
   function close(silent) {
     if (!open || closing) return; closing = true;
@@ -401,18 +515,21 @@
     if (tlOn() && DAYQ.test(q) && /\b(show|go to|how about|and)\b/i.test(q)) { await weekTalk(q); return true; }
     if (CLOSE.test(q) && !/\bnote\b/i.test(q)) { hideWeek(); close(false); return true; }
     if (tlOn() && (BACK.test(q) || ALL.test(q) || /\b(the map|my brain)\b/i.test(q))) { hideWeek(); overview(); await say("Back to the map."); return true; }
+    if (/\bstop (spinning|rotating|turning)\b/i.test(q)) { mom = 0; spin = 0; return true; }
+    if (/\b(start|keep|resume) (spinning|rotating)\b/i.test(q)) { spin = 0.0016; return true; }
+    if (/\b(spin|rotate|turn)\b[^.?!]*\b(left|right)\b/i.test(q)) { mom = (/\bleft\b/i.test(q) ? -1 : 1) * 0.014; return true; }
     if (STOP.test(q)) { window.__hud.newRun(); window.__hud.done(); if (spoken) speakingBadge(false, "Stopped"); return true; }
     if (OPEN.test(q) || ALL.test(q)) { const had = els.panel.classList.contains("on"); hidePanel();
       if (had && !reduce) await wait(260);   // let the panel fade first, so its text never sits over the map as it spreads out
       overview(); await say("Everything."); return true; }
     if (BACK.test(q)) { const prev = history.pop(); if (prev) { focus = null; focusOn(prev, true); history.pop(); await notePanel(prev); } else { hidePanel(); overview(); } window.__hud.newRun(); window.__hud.done(); return true; }
-    if (ZIN.test(q) && !/\bon\b|\bto\b/i.test(q)) { goal.k = Math.min(5, goal.k * 1.6); return true; }
-    if (ZOUT.test(q)) { goal.k = Math.max(0.2, goal.k / 1.6); return true; }
+    if (ZIN.test(q) && !/\bon\b|\bto\b/i.test(q)) { T.zoom = Math.min(6, T.zoom * 1.6); return true; }
+    if (ZOUT.test(q)) { T.zoom = Math.max(0.35, T.zoom / 1.6); return true; }
     const target = (q.match(PICK) || [])[1], n = target ? match(target) : null;
     if (n) { await select(n, n.kind === "note" || /\bread\b/i.test(q) || true); return true; }
     // "show me / read me X" with no X in the brain: say so and leave the view as it is
     if (target && /\b(show me|go to|focus on|open|read|pull up|bring up|zoom|take me to|look at)\b/i.test(q)) {
-      await say(`I couldn't find ${target.replace(/[.?!]+$/, "")} in your brain.`); return true; }
+      await say(`I couldn't find ${target.replace(/[.?!]+$/, "")} in your galaxy.`); return true; }
     // anything else ("quiz me on this", "summarize it"): Ultron's brain answers, knowing what's on screen
     const ctx = focus ? `(Kyler is looking at "${focus.id}" in the brain view of their Obsidian notes.) ` : "(Kyler is looking at the brain view of their Obsidian notes.) ";
     const hud = window.__hud; hud.setState("Thinking"); let text;
@@ -421,25 +538,32 @@
   }
 
   // ---------------------------------------------------------------- mouse and touch
+  let dragging = false;
   function wirePointer() {
-    const c = els.canvas, pts = new Map(); let drag = null, pinch = null;
-    const toWorld = (px, py) => ({ x: (px - W / 2) / cam.k + cam.x, y: (py - H / 2) / cam.k + cam.y });
-    const hit = (px, py) => { if (!G) return null; const p = toWorld(px, py); let best = null, bd = 1e9;
-      for (const n of G.nodes) { const d = Math.hypot(n.x - p.x, n.y - p.y); if (d < rad(n) + 8 / cam.k && d < bd) { bd = d; best = n; } } return best; };
-    c.addEventListener("pointerdown", (e) => { e.stopPropagation(); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); c.setPointerCapture(e.pointerId);
-      if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), k: goal.k }; drag = null; }
-      else drag = { x: e.clientX, y: e.clientY, gx: goal.x, gy: goal.y, moved: false }; });
+    const c = els.canvas, pts = new Map(); let drag = null, pd = 0;
+    const hit = (px, py) => { if (!G) return null; let best = null, bd = 1e9;
+      for (const n of G.nodes) { if (!n.r || n.sx == null) continue; const d = Math.hypot(n.sx - px, n.sy - py);
+        if (d < Math.max(10, n.r * 1.6) && d < bd) { bd = d; best = n; } } return best; };
+    c.addEventListener("contextmenu", (e) => e.preventDefault());
+    c.addEventListener("pointerdown", (e) => { e.stopPropagation(); pts.set(e.pointerId, [e.clientX, e.clientY]); c.setPointerCapture(e.pointerId);
+      mom = momP = 0; drag = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, pan: e.button === 2 || e.shiftKey };
+      if (pts.size === 2) { const [a, b] = [...pts.values()]; pd = Math.hypot(a[0] - b[0], a[1] - b[1]); drag = null; } });
     c.addEventListener("pointermove", (e) => {
-      if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pinch && pts.size === 2) { const [a, b] = [...pts.values()]; goal.k = Math.max(0.2, Math.min(5, pinch.k * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d)); return; }
+      if (pts.has(e.pointerId)) pts.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); T.zoom = Math.max(0.35, Math.min(6, T.zoom * d / pd)); pd = d; return; }
       if (drag) { const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.hypot(dx, dy) > 4) drag.moved = true;
-        if (drag.moved) { goal.x = drag.gx - dx / cam.k; goal.y = drag.gy - dy / cam.k; } }
+        if (drag.moved) { dragging = true; const ddx = e.clientX - drag.lx, ddy = e.clientY - drag.ly;
+          if (drag.pan) { const cy = Math.cos(V.yaw), sy = Math.sin(V.yaw), cp = Math.cos(V.pitch), sp = Math.sin(V.pitch), w = 820 / (Math.min(W, H) * V.zoom * 1.25 * 0.7), mx = -ddx * w, my = ddy * w;
+            const d = [cy * mx + sy * sp * my, -cp * my, -sy * mx + cy * sp * my]; T.fx += d[0]; T.fy += d[1]; T.fz += d[2]; V.fx += d[0]; V.fy += d[1]; V.fz += d[2]; els.mode.textContent = "Moving it"; }
+          else { T.yaw += ddx * 0.006; T.pitch += ddy * 0.006; V.yaw = T.yaw; V.pitch = T.pitch; mom = ddx * 0.006 * 0.8 + mom * 0.2; momP = ddy * 0.006 * 0.8 + momP * 0.2; }
+          drag.lx = e.clientX; drag.ly = e.clientY; } }
       else { hover = hit(e.clientX, e.clientY); c.style.cursor = hover ? "pointer" : "grab"; } });
-    const up = (e) => { e.stopPropagation(); pts.delete(e.pointerId); if (pts.size < 2) pinch = null;
-      if (drag && !drag.moved) { const n = hit(e.clientX, e.clientY); if (n) select(n, false); else if (focus) { focus = null; hidePanel(); els.mode.textContent = "Overview"; } }
+    const up = (e) => { e.stopPropagation(); pts.delete(e.pointerId); const wasDrag = dragging; dragging = false;
+      if (drag && !drag.moved) { const n = hit(e.clientX, e.clientY); if (n) select(n, false); else if (focus) { focus = null; hidePanel(); T.fx = T.fy = T.fz = 0; els.mode.textContent = "Overview"; } }
       drag = null; };
     c.addEventListener("pointerup", up); c.addEventListener("pointercancel", up);
-    c.addEventListener("wheel", (e) => { e.preventDefault(); goal.k = Math.max(0.2, Math.min(5, goal.k * (e.deltaY < 0 ? 1.15 : 1 / 1.15))); }, { passive: false });
+    c.addEventListener("dblclick", () => { hidePanel(); overview(); });
+    c.addEventListener("wheel", (e) => { e.preventDefault(); T.zoom = Math.max(0.35, Math.min(6, T.zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15))); }, { passive: false });
     els.panel.addEventListener("pointerdown", (e) => e.stopPropagation());
     els.panel.addEventListener("pointerup", (e) => e.stopPropagation());
   }
@@ -471,5 +595,5 @@
   }
 
   window.__brain = { handle, open: (q) => openBrain(q || "show me my brain"), close: () => close(true), get isOpen() { return open; },
-    _match: (s) => match(s)?.label || null };   // _match is used by tests
+    _match: (s) => match(s)?.label || null, _dbg: () => ({ rmax, zoom: T.zoom, vz: V.zoom, q: Qs, W, H }) };   // _match is used by tests
 })();
