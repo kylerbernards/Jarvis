@@ -149,6 +149,8 @@ def test_consent_page_is_public():
     with TestClient(app) as c:
         r = c.get("/sms/consent")
         assert r.status_code == 200 and "STOP" in r.text
+        assert "do not sell or share your SMS opt-in data" in c.get("/privacy").text
+        assert "Message and data rates may apply" in c.get("/terms").text
 
 
 def _sms_app(monkeypatch):
@@ -191,6 +193,8 @@ def test_strangers_and_bad_signatures_are_ignored(monkeypatch):
         assert c.post("/sms", data=owner, headers={"X-Twilio-Signature": "nope"}).status_code == 403
         stop = {"From": "+15415550100", "Body": "STOP"}
         assert c.post("/sms", data=stop, headers=_signed(stop)).status_code == 200
+        start = {"From": "+15415550100", "Body": "start"}
+        assert "subscribed" in c.post("/sms", data=start, headers=_signed(start)).text
     assert sent == []
 
 
