@@ -61,10 +61,13 @@ You need these. Ultron never asks for your main Apple password.
 5. **Claude app connector.** In Claude → Settings → Connectors → Add custom connector,
    use `https://<your-server>/mcp/<ULTRON_TOKEN>/`. The token in that link is the key,
    so don't share it. Leave "approve_action" on "ask every time".
-6. **Texting (optional, Phase 2).** Buy a Twilio number, set `TWILIO_ACCOUNT_SID`,
-   `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` and `OWNER_PHONE` (your mobile), and point
-   the number's incoming-message webhook to `https://<your-server>/sms`. Watchers turn
-   on once texting is set up.
+6. **Texting.** Use a Twilio toll-free number, verified as a sole proprietor (carriers
+   require verification; it's free and takes up to about 3 business days, and the
+   public page at `/sms/consent` describes the opt-in). Set `TWILIO_ACCOUNT_SID`,
+   `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` and `OWNER_PHONE` (your mobile, any
+   format), and point the number's incoming-message webhook to `https://<your-server>/sms`.
+   Watchers and reminder texts (one text when an Apple Reminder comes due) turn on once
+   texting is set up.
 7. **Clap launcher on your PC.** Install Python from python.org, then in the
    `launcher` folder run
    `powershell -ExecutionPolicy Bypass -File install_windows.ps1`.

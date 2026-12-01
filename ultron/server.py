@@ -11,6 +11,7 @@ Endpoints
   GET  /improvements           lessons learned and improvement ideas           [token]
   POST /improvements/review    run the self-review now                         [token]
   POST /sms                    Twilio webhook for texts from Kyler's phone     [Twilio signature]
+  GET  /sms/consent            public page carriers read when the number is registered
   /mcp/                        the iCloud bridge for the Claude app (MCP)       [OAuth sign-in]
   /mcp/<ULTRON_TOKEN>/         same bridge, key in the link (for other tools)
   /authorize /token /register  OAuth sign-in for the Claude app connector
@@ -27,6 +28,7 @@ import re
 from xml.sax.saxutils import escape
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from .agent import Brain
@@ -58,8 +60,43 @@ class FeedbackIn(BaseModel):
 
 
 def sms_reply(text: str) -> Response:
-    body = f'<?xml version="1.0" encoding="UTF-8"?><Response><Message>{escape(text)}</Message></Response>'
+    inner = f"<Message>{escape(text)}</Message>" if text else ""
+    body = f'<?xml version="1.0" encoding="UTF-8"?><Response>{inner}</Response>'
     return Response(content=body, media_type="application/xml")
+
+
+def phone_digits(number: str) -> str:
+    """'+1 (541) 555-0100', '541-555-0100' and '+15415550100' all become '15415550100'."""
+    digits = re.sub(r"\D", "", number or "")
+    return "1" + digits if len(digits) == 10 else digits
+
+
+def same_phone(a: str, b: str) -> bool:
+    return bool(phone_digits(a)) and phone_digits(a) == phone_digits(b)
+
+
+def e164(number: str) -> str:
+    return "+" + phone_digits(number)
+
+
+CARRIER_KEYWORDS = {"STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "START", "UNSTOP", "HELP", "INFO"}
+
+CONSENT_PAGE = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Ultron text messages</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 16px}</style>
+</head><body>
+<h1>Ultron text messages</h1>
+<p>Ultron is a private personal assistant used by one person, its owner. It sends text
+messages only to the owner's own mobile phone number. The owner opted in by entering their
+own number into the assistant's settings themselves. No one else is ever texted, and phone
+numbers are never shared, sold or used for marketing.</p>
+<p><b>What is sent:</b> reminders the owner set, alerts about the owner's own email and
+calendar, and replies to texts the owner sends. Message frequency varies, usually a few
+messages a day. Message and data rates may apply.</p>
+<p><b>Stop or get help:</b> reply STOP to stop all messages, START to resume, or HELP for help.</p>
+<p><b>Privacy:</b> message content is used only to run the assistant for its owner and is
+never shared with third parties for marketing.</p>
+</body></html>"""
 
 
 def handle_owner_text(brain: Brain, text: str) -> str:
@@ -89,7 +126,7 @@ def send_sms(settings: Settings, text: str) -> None:
     from twilio.rest import Client
 
     Client(settings.twilio_account_sid, settings.twilio_auth_token).messages.create(
-        to=settings.owner_phone, from_=settings.twilio_from_number, body=text[:1500]
+        to=e164(settings.owner_phone), from_=e164(settings.twilio_from_number), body=text[:1500]
     )
 
 
@@ -126,6 +163,17 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
             for alert in alerts:
                 await asyncio.to_thread(send_sms, settings, alert)
 
+    async def reminder_loop() -> None:
+        while True:
+            await asyncio.sleep(watchers.REMINDER_INTERVAL_SECONDS)
+            try:
+                alerts = await asyncio.to_thread(watchers.reminder_alerts, brain)
+            except Exception as exc:
+                svc.store.audit("ultron", "watcher_error", f"reminder_alerts: {exc}")
+                continue
+            for alert in alerts:
+                await asyncio.to_thread(send_sms, settings, alert)
+
     async def reflect_loop() -> None:
         while True:
             await asyncio.sleep(REFLECT_INTERVAL_SECONDS)
@@ -139,11 +187,16 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
         tasks = [asyncio.create_task(reflect_loop())] if brain.client else []
         if settings.sms_configured:
             tasks.append(asyncio.create_task(watch_loop()))
+            if settings.icloud_configured:
+                tasks.append(asyncio.create_task(reminder_loop()))
         async with bridge.session_manager.run():
             yield
+        if pending_replies:  # let replies already being written finish before shutting down
+            await asyncio.wait(set(pending_replies), timeout=25)
         for task in tasks:
             task.cancel()
 
+    pending_replies: set[asyncio.Task] = set()
     app = FastAPI(title="Ultron", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.svc, app.state.brain = svc, brain
 
@@ -212,11 +265,37 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
         )
         if not valid:
             raise HTTPException(status_code=403)
-        if form.get("From") != settings.owner_phone:
+        if not same_phone(str(form.get("From", "")), settings.owner_phone):
             svc.store.audit("stranger", "sms_ignored", str(form.get("From")))
             return Response(status_code=204)
-        reply = await asyncio.to_thread(handle_owner_text, brain, str(form.get("Body", "")))
-        return sms_reply(reply)
+
+        # Twilio gives up on a reply after 15 seconds, and a thoughtful answer can take
+        # longer, so answer the webhook right away and text the reply when it's ready.
+        async def answer(text: str) -> None:
+            try:
+                reply = await asyncio.to_thread(handle_owner_text, brain, text)
+            except Exception as exc:
+                svc.store.audit("ultron", "tool_error", f"sms: {exc}")
+                reply = "Something went wrong on my end. Try again in a moment."
+            try:
+                await asyncio.to_thread(send_sms, settings, reply)
+            except Exception as exc:
+                svc.store.audit("ultron", "tool_error", f"sms send: {exc}")
+
+        body = str(form.get("Body", ""))
+        if body.strip().upper() in CARRIER_KEYWORDS:  # Twilio answers these itself
+            return sms_reply("")
+        task = asyncio.create_task(answer(body))
+        pending_replies.add(task)
+        task.add_done_callback(pending_replies.discard)
+        return sms_reply("")
+
+    @app.get("/sms/consent", response_class=HTMLResponse)
+    def sms_consent() -> str:
+        """Public page describing who gets Ultron's texts and how they opted in.
+
+        Carriers ask for this when the texting number is registered."""
+        return CONSENT_PAGE
 
     app.include_router(build_hud_router(brain, require_token))
     app.include_router(build_spotify_router(svc.spotify, settings.token, require_token))

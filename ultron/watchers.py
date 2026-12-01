@@ -93,3 +93,53 @@ def run_all(brain: Brain) -> list[str]:
         except Exception as exc:  # one broken watcher must not stop the others
             brain.svc.store.audit("ultron", "watcher_error", f"{watcher.__name__}: {exc}")
     return alerts
+
+
+REMINDER_INTERVAL_SECONDS = 60
+UNDATED_TEXT_HOUR = 9  # reminders with a day but no time are texted at 9 AM
+
+
+def _due_at(due: str, tz) -> datetime | None:
+    """When a reminder's text should go out, in Kyler's time zone."""
+    if not due:
+        return None
+    try:
+        if len(due) == 10:  # a day without a time
+            d = datetime.fromisoformat(due)
+            return d.replace(hour=UNDATED_TEXT_HOUR, tzinfo=tz)
+        dt = datetime.fromisoformat(due.replace("Z", "+00:00"))
+        return dt.replace(tzinfo=tz) if dt.tzinfo is None else dt
+    except ValueError:
+        return None
+
+
+def reminder_alerts(brain: Brain, now: datetime | None = None) -> list[str]:
+    """Text Kyler once when an Apple Reminder comes due.
+
+    Each reminder is texted once per due time, so moving a reminder's time makes it
+    text again at the new time. Reminders more than a day overdue are not texted,
+    so turning texting on doesn't flood Kyler's phone with old ones.
+    """
+    svc = brain.svc
+    now = now or datetime.now(svc.tz)
+    try:
+        sent = set(json.loads(svc.store.get("reminders_texted", "[]")))
+    except ValueError:
+        sent = set()
+    alerts, keep = [], set()
+    for r in svc.list_reminders():
+        if r.get("completed"):
+            continue
+        when = _due_at(r.get("due", ""), svc.tz)
+        if when is None:
+            continue
+        key = f"{r.get('uid')}|{r.get('due')}"
+        if key in sent:
+            keep.add(key)
+            continue
+        if when <= now:
+            keep.add(key)
+            if now - when <= timedelta(days=1):
+                alerts.append(f"Reminder: {r.get('title', '(untitled)')}")
+    svc.store.set("reminders_texted", json.dumps(sorted(keep)))
+    return alerts[:5]
