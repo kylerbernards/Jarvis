@@ -759,15 +759,21 @@ function idleLife(now) {
 let speaking = false, talkLevel = 0, talkTarget = 0;
 function pickVoice() {
   const vs = speechSynthesis.getVoices();
-  return vs.find(v => /en-GB/i.test(v.lang) && /male|ryan|george|daniel|thomas|arthur/i.test(v.name))
-      || vs.find(v => /en-GB/i.test(v.lang)) || vs.find(v => /^en/i.test(v.lang)) || null;
+  const gb = vs.filter(v => /en-GB/i.test(v.lang));
+  // free Microsoft "Natural" voices (built into Edge) sound human; prefer Ryan, then other natural male UK voices
+  return gb.find(v => /ryan/i.test(v.name) && /natural|online/i.test(v.name))
+      || gb.find(v => /natural|online/i.test(v.name) && /thomas|george|ryan|alfie|oliver|elliot|noah/i.test(v.name))
+      || gb.find(v => /natural|online/i.test(v.name) && !/female|sonia|libby|maisie|abbi|bella|hollie|olivia|mia/i.test(v.name))
+      || gb.find(v => /ryan|george|daniel|thomas|arthur/i.test(v.name))
+      || gb[0] || vs.find(v => /^en/i.test(v.lang)) || null;
 }
+function voicePitch(v) { return v && /natural|online/i.test(v.name) ? 1 : 0.85; }
 function say(text) {
   if (!("speechSynthesis" in window)) { fakeTalk(text); return; }
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   const v = pickVoice(); if (v) u.voice = v;
-  u.rate = 0.98; u.pitch = 0.85;
+  u.rate = 0.98; u.pitch = voicePitch(v);
   u.onstart = () => { speaking = true; setState("Speaking"); };
   u.onboundary = (ev) => { if (ev.name && ev.name !== "word") return; const w = text.slice(ev.charIndex).split(/\s/)[0] || ""; wordPulse(0.6 + Math.min(w.length, 9) * 0.07); };
   u.onend = () => { speaking = false; setState("Listening"); };
@@ -1347,7 +1353,7 @@ function speakBuiltIn(text, onIdx, myRun) {
     };
     if (!("speechSynthesis" in window)) return silent();
     const u = new SpeechSynthesisUtterance(text);
-    const v = pickVoice(); if (v) u.voice = v; u.rate = 0.98; u.pitch = 0.85;
+    const v = pickVoice(); if (v) u.voice = v; u.rate = 0.98; u.pitch = voicePitch(v);
     u.onstart = () => { if (fell) return; started = true; speaking = true; setState("Speaking"); const t0 = performance.now();
       est = setInterval(() => { if (gotB) return; onIdx(Math.min(text.length, (performance.now() - t0) / 1000 * 14)); if (Math.random() < 0.4) wordPulse(rnd(0.6, 1)); }, 170); };
     u.onboundary = (ev) => { if (ev.name && ev.name !== "word") return; gotB = true; const w = text.slice(ev.charIndex).split(/\s/)[0] || ""; onIdx(ev.charIndex + w.length); wordPulse(0.6 + Math.min(w.length, 9) * 0.07); };
