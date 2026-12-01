@@ -64,11 +64,27 @@ def test_real_interface_never_shows_a_white_pretend_desktop():
 
 
 def test_smooth_hand_over_from_start_up_to_interface():
+    # Kyler 2026-11-30: "once the loading zooms in there is just a white screen for like 4 seconds and it does a
+    # whole shift to full screen". Fixed 2026-12-01 and checked with screen recordings: Edge opens hidden while
+    # the dial plays and is shown at the white (~0.6 s of white, then a 1 s fade, no full-screen slide).
     boot = (HUD / "boot.html").read_text()
-    assert "LIVE_HOLD = performance.now() / 1000 + 1.6" in boot
+    assert "LIVE_HOLD = performance.now() / 1000 + 1.6" in boot  # plain ?live (fallback) is unchanged
     assert "fade = SKIP_BOOT ? 1.4 : 0.9" in boot
+    assert 'const LIVE_WAIT = BOOT_QS.has("wait");' in boot and "document.hasFocus()" in boot
+    assert "if (!revealed && !SKIP_BOOT) $(\"whiteout\")" in boot  # no dial flashing on the white
     src = (ROOT / "launcher" / "ultron_launcher.py").read_text()
-    assert "time.sleep(1.0)" in src  # swap windows while both are white
+    assert 'f"?live&wait&fade=1.0&at={at}"' in src  # fades in when the dial reaches white, focus or not
+    assert "si.wShowWindow = 0  # SW_HIDE" in src
+    assert "time.sleep(0.3)  # the interface is white too, so swap while both are white" in src
+
+
+def test_start_up_dial_is_really_see_through():
+    # pywebview's transparent window showed grey behind the dial on Windows; black is its see-through colour now
+    overlay = (ROOT / "launcher" / "boot_overlay.py").read_text()
+    assert "form.TransparencyKey = Color.Black" in overlay
+    boot = (HUD / "boot.html").read_text()
+    assert "html.see-through, html.see-through body { background: transparent !important; }" in boot
+    assert "if (SEE_THROUGH_WINDOW) bloom.strength = 0;" in boot  # sharp, no red haze
 
 
 def test_voice_only_no_typing_box():

@@ -164,28 +164,12 @@ def remember_mic(profile: str, server_url: str) -> bool:
     return True
 
 
-def interface_command(cfg: configparser.SectionProxy, edge: str, query: str = "",
-                      fullscreen: bool = True) -> list[str]:
+def interface_command(cfg: configparser.SectionProxy, edge: str, query: str = "") -> list[str]:
     """Edge in app mode, full screen, with its own profile so the voice can start without a click."""
     url = hud_url(cfg, query)
     profile = hud_profile()
-    size = ["--start-fullscreen"] if fullscreen else ["--window-position=0,0", "--window-size=%d,%d" % screen_size()]
-    return [edge, f"--app={url}", *size, f"--user-data-dir={profile}",
+    return [edge, f"--app={url}", "--start-fullscreen", f"--user-data-dir={profile}",
             "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check"]
-
-
-def screen_size() -> tuple[int, int]:
-    """The main screen in real pixels."""
-    if sys.platform != "win32":
-        return 1920, 1080
-    import ctypes
-
-    user32 = ctypes.windll.user32
-    try:
-        user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
-    except Exception:
-        pass
-    return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
 
 
 def _is_ultron_window(hwnd, title: str = "Ultron") -> bool:
@@ -353,101 +337,87 @@ def _edge_windows() -> set[int]:
     return found
 
 
-def open_interface_test(cfg: configparser.SectionProxy, edge: str) -> None:
-    """TEST (Claude's test copy, never Kyler's own start-up): open Edge hidden while the dial plays, so it is
-    already full screen and loaded when the dial reaches white; then just show it. No wait on white, no
-    slide into full screen, and Edge's "exit full screen" message runs out while it is hidden."""
+DIAL_SECONDS = 12.8  # start-up window READY -> dial reaches white is 12.3-12.5 s (launcher.log, 2026-11-30)
+SMOOTH_START_UP = False  # True once recordings show it's reliable; until then only Claude's test start-ups use it
+
+
+def open_interface_smooth(cfg: configparser.SectionProxy, edge: str) -> bool:
+    """The see-through dial over the desktop, then the interface (approved by Kyler 2026-11-30).
+
+    Edge is opened hidden as soon as the dial appears, so by the time the dial has flown into white the
+    interface is already loaded and full screen; it is then just shown. That keeps the white to well under a
+    second, and Edge's slide into full screen and its "exit full screen" message happen while it is hidden.
+    The page (?live&wait) only starts its fade and greeting once it has the keyboard focus.
+    Returns False if the start-up window couldn't run (then nothing has been opened yet)."""
     import ctypes
-    from ctypes import wintypes
 
     user32 = ctypes.windll.user32
-    state: dict = {"hwnd": None, "booted": False, "done": threading.Event()}
+    state: dict = {"hwnd": None, "booted": False, "launched": False, "done": threading.Event()}
 
-    def title(hwnd) -> str:
+    def title(hwnd) -> str:  # InternalGetWindowText never waits on a busy Edge (GetWindowText can)
         buf = ctypes.create_unicode_buffer(256)
-        user32.GetWindowTextW(hwnd, buf, 256)
+        user32.InternalGetWindowText(hwnd, buf, 256)
         return buf.value
 
-    def describe(when: str) -> None:
-        r = wintypes.RECT()
-        rows = []
-        for hwnd in _edge_windows():
-            if user32.IsWindowVisible(hwnd) or title(hwnd).startswith("Ultron"):
-                user32.GetWindowRect(hwnd, ctypes.byref(r))
-                rows.append(f"{hwnd} '{title(hwnd)[:30]}' vis={bool(user32.IsWindowVisible(hwnd))} "
-                            f"{r.left},{r.top},{r.right},{r.bottom}")
-        fg = user32.GetForegroundWindow()
-        LOG.info("Test windows %s: front=%s '%s' | %s", when, fg, title(fg)[:30], " ; ".join(rows))
-
-    for hwnd in _edge_windows():  # a hidden interface left over from an earlier test
-        if title(hwnd).startswith("Ultron"):
-            user32.PostMessageW(hwnd, 0x0010, 0, 0)
-            LOG.info("Test: closed a leftover interface window")
-            time.sleep(1.0)
-
     def launch() -> None:
-      try:
-        before = _edge_windows()
-        si = subprocess.STARTUPINFO()
-        si.dwFlags |= 1  # STARTF_USESHOWWINDOW
-        si.wShowWindow = 0  # SW_HIDE
-        subprocess.Popen(interface_command(cfg, edge, "?live&wait&fade=1.0"), startupinfo=si)
-        t0 = time.monotonic()
-        while not state["booted"] and time.monotonic() - t0 < 20:
-            for hwnd in _edge_windows() - before:
-                if user32.IsWindowVisible(hwnd):
-                    user32.ShowWindow(hwnd, 0)
-                    LOG.info("Test: hid a new Edge window %.2f s after opening it", time.monotonic() - t0)
-                buf = ctypes.create_unicode_buffer(256)
-                user32.GetWindowTextW(hwnd, buf, 256)
-                if buf.value.startswith("Ultron") and not state["hwnd"]:
-                    state["hwnd"] = hwnd
-                    LOG.info("Test: found the hidden interface window (%s)", buf.value)
-            time.sleep(0.002)
-      finally:
-        state["done"].set()
+        try:
+            before = _edge_windows()
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= 1  # STARTF_USESHOWWINDOW
+            si.wShowWindow = 0  # SW_HIDE
+            at = int((time.time() + DIAL_SECONDS) * 1000)  # when the dial will reach white, on this PC's clock
+            subprocess.Popen(interface_command(cfg, edge, f"?live&wait&fade=1.0&at={at}"), startupinfo=si)
+            state["launched"] = True
+            hidden: list[float] = []
+            t0 = time.monotonic()
+            while not state["booted"] and time.monotonic() - t0 < 40:
+                for hwnd in _edge_windows() - before:  # keep Edge's new windows hidden until the dial is done
+                    if user32.IsWindowVisible(hwnd):
+                        user32.ShowWindowAsync(hwnd, 0)  # never wait on a busy Edge, or its pop-ups slip through
+                        hidden.append(round(time.monotonic() - t0, 2))
+                    if not state["hwnd"] and title(hwnd).startswith("Ultron"):
+                        state["hwnd"] = hwnd
+                time.sleep(0.002)
+            if hidden:
+                LOG.info("Kept %d of Edge's windows hidden during the dial (first at %.2f s, last at %.2f s)",
+                         len(hidden), hidden[0], hidden[-1])
+        finally:
+            state["done"].set()
 
-    LOG.info("Test copy of the start-up")
-    overlay = play_start_up_overlay(cfg, on_ready=launch, script="boot_overlay_test.py")
+    overlay = play_start_up_overlay(cfg, on_ready=launch)
     state["booted"] = True
-    state["done"].wait(2)  # stop hiding Edge's windows before showing the interface
-    describe("at the end of the dial")
+    if not state["launched"]:
+        return False
+    state["done"].wait(2)
     hwnd = state["hwnd"]
     if not hwnd:
-        LOG.warning("Test: the hidden interface window wasn't found")
+        LOG.warning("The interface window wasn't found; bringing Ultron to the front instead")
+        if overlay:
+            overlay.kill()
         bring_to_front()
-    else:
-        user32.keybd_event(0x12, 0, 0, 0)
-        user32.keybd_event(0x12, 0, 2, 0)
-        user32.ShowWindow(hwnd, 5)  # SW_SHOW
-        user32.BringWindowToTop(hwnd)
-        ok = bool(user32.SetForegroundWindow(hwnd))
-        LOG.info("Test: showed the interface (%s)", "in front" if ok else "could not bring it to the front")
+        return True
+    user32.keybd_event(0x12, 0, 0, 0)  # Alt tap: lets us bring a window forward
+    user32.keybd_event(0x12, 0, 2, 0)
+    user32.ShowWindow(hwnd, 5)  # SW_SHOW
+    user32.BringWindowToTop(hwnd)
+    user32.SetForegroundWindow(hwnd)
     if overlay:
-        time.sleep(0.3)
+        time.sleep(0.3)  # the interface is white too, so swap while both are white
         overlay.kill()
         LOG.info("Closed the start-up window")
-    if hwnd:  # the interface only starts once it has the keyboard focus, so make sure it gets it
-        for _ in range(20):
-            if user32.GetForegroundWindow() == hwnd:
-                break
-            user32.keybd_event(0x12, 0, 0, 0)
-            user32.keybd_event(0x12, 0, 2, 0)
-            user32.BringWindowToTop(hwnd)
-            user32.SetForegroundWindow(hwnd)
-            time.sleep(0.05)
-        LOG.info("Test: interface has the focus: %s", user32.GetForegroundWindow() == hwnd)
-    time.sleep(1.0)
-    describe("1 s later")
+    for _ in range(20):  # the interface waits for the keyboard focus before it fades in
+        if user32.GetForegroundWindow() == hwnd:
+            break
+        user32.keybd_event(0x12, 0, 0, 0)
+        user32.keybd_event(0x12, 0, 2, 0)
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+        time.sleep(0.05)
+    LOG.info("Showed the interface (%s)", "in front" if user32.GetForegroundWindow() == hwnd else "NOT in front")
+    return True
 
 
 def open_interface(cfg: configparser.SectionProxy) -> None:
-    if TEST_MODE.exists() and sys.platform == "win32":  # only for Claude's recorded test start-ups
-        TEST_MODE.unlink()
-        edge = find_edge()
-        if edge and not ultron_window_open():
-            open_interface_test(cfg, edge)
-            return
     if ultron_window_open():  # Edge keeps running after its window closes, so look for the window itself
         LOG.info("Ultron is already open; bringing it to the front")
         bring_to_front(wait=2)
@@ -459,14 +429,26 @@ def open_interface(cfg: configparser.SectionProxy) -> None:
                 LOG.info("Edge will now remember the microphone for Ultron")
         except Exception as exc:
             LOG.warning("Couldn't save the microphone permission: %s", exc)
-        overlay = play_start_up_overlay(cfg) if cfg.getboolean("see_through_start_up", fallback=True) else None
-        LOG.info("Opening the interface in Edge")
-        subprocess.Popen(interface_command(cfg, edge, "?live" if overlay else ""))
+        test = TEST_MODE.exists()
+        if test:
+            TEST_MODE.unlink()
+        smooth = SMOOTH_START_UP or test
+        if (smooth and cfg.getboolean("see_through_start_up", fallback=True) and sys.platform == "win32"
+                and open_interface_smooth(cfg, edge)):
+            return
+        if cfg.getboolean("see_through_start_up", fallback=True) and not smooth:  # the start-up as it was before
+            overlay = play_start_up_overlay(cfg, script="boot_overlay_old.py")
+            if overlay:
+                LOG.info("Opening the interface in Edge")
+                subprocess.Popen(interface_command(cfg, edge, "?live"))
+                bring_to_front()
+                time.sleep(1.0)  # the interface holds white for 1.6 s, so swap windows while both are white
+                overlay.kill()
+                LOG.info("Closed the start-up window")
+                return
+        LOG.info("Opening the interface in Edge with its own start-up")
+        subprocess.Popen(interface_command(cfg, edge))
         bring_to_front()
-        if overlay:
-            time.sleep(1.0)  # the interface holds white for 1.6 s, so swap windows while both are white
-            overlay.kill()
-            LOG.info("Closed the start-up window")
         return
     import webbrowser
 
@@ -569,7 +551,7 @@ def wake_phrase_loop(cfg: configparser.SectionProxy, trigger) -> None:
 
 
 TEST_FILE = HERE / "test_start.txt"
-TEST_MODE = HERE / "test_mode.txt"  # with test_start.txt: use Claude's test copy of the start-up
+TEST_MODE = HERE / "test_mode.txt"  # with test_start.txt: Claude's recorded test of the new start-up
 
 
 def test_file_loop(trigger) -> None:
@@ -680,6 +662,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
-if __name__ == "ultron_launcher_fresh" and TEST_MODE.exists():
-    LOG.info("Test: loaded the start-up code from disk")
