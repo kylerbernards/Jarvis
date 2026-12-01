@@ -15,9 +15,9 @@ from dataclasses import dataclass, field
 class ClapDetector:
     sensitivity: float = 6.0      # spike must be this many times the background level
     min_level: float = 0.002      # and at least this loud (0..1 full scale); laptop mic arrays are quiet
-    max_clap_len: float = 0.1     # a clap is over within this many seconds
+    max_clap_len: float = 0.2     # a clap is over within this many seconds
     quiet_before: float = 0.35    # the first clap must follow this much quiet (talking rarely does)
-    max_mismatch: float = 4.0     # the two claps must be within this loudness ratio of each other
+    max_mismatch: float = 8.0     # the two claps must be within this loudness ratio of each other
     quiet_after: float = 0.3      # and nothing else may follow straight after (that would be talking)
     min_gap: float = 0.15         # seconds between the two claps
     max_gap: float = 0.9
@@ -30,6 +30,7 @@ class ClapDetector:
     _last_clap_peak: float = 0.0
     _cooldown_until: float = 0.0
     _pending_until: float | None = None
+    last_note: str = ""            # why the latest sharp sound did or didn't count (for the log)
 
     def background(self) -> float:
         if not self._background:
@@ -49,6 +50,7 @@ class ClapDetector:
         if self._pending_until is not None:
             if loud:
                 self._pending_until = None  # more sound right after: not a clean double clap
+                self.last_note = "more sound straight after the second clap"
             elif t >= self._pending_until:
                 self._pending_until = None
                 self._cooldown_until = t + self.cooldown
@@ -71,6 +73,7 @@ class ClapDetector:
                 triggered = self._register_clap(t, peak, quiet_gap)
             else:
                 self._last_clap = None
+                self.last_note = f"too long ({length:.2f}s, peak {peak:.3f})"
         return triggered
 
     def _register_clap(self, t: float, peak: float, quiet_gap: float) -> bool:
@@ -78,9 +81,12 @@ class ClapDetector:
                 and max(peak, self._last_clap_peak) <= self.max_mismatch * min(peak, self._last_clap_peak)):
             self._last_clap = None
             self._pending_until = t + self.quiet_after
+            self.last_note = f"second clap (peak {peak:.3f})"
             return False
         if quiet_gap >= self.quiet_before:
             self._last_clap, self._last_clap_peak = t, peak
+            self.last_note = f"first clap (peak {peak:.3f})"
         else:
             self._last_clap = None
+            self.last_note = f"not after quiet (peak {peak:.3f})"
         return False

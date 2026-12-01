@@ -269,7 +269,9 @@ def listen(cfg: configparser.SectionProxy) -> None:
     import sounddevice as sd  # needs a microphone; imported here so the rest can be tested anywhere
 
     detector = ClapDetector(sensitivity=cfg.getfloat("sensitivity", fallback=6.0),
-                            min_level=cfg.getfloat("min_level", fallback=0.002))
+                            min_level=cfg.getfloat("min_level", fallback=0.002),
+                            max_clap_len=cfg.getfloat("max_clap_len", fallback=0.2),
+                            max_mismatch=cfg.getfloat("max_mismatch", fallback=8.0))
     busy = threading.Event()
     lock = threading.Lock()
 
@@ -290,7 +292,11 @@ def listen(cfg: configparser.SectionProxy) -> None:
         if now - loudest["since"] >= 30:  # a heartbeat in launcher.log, for tuning
             LOG.info("Mic: background %.5f, loudest %.5f in the last 30 s", detector.background(), loudest["level"])
             loudest.update(level=0.0, since=now)
-        if detector.feed(level, now):
+        hit = detector.feed(level, now)
+        if detector.last_note:
+            LOG.info("Clap check: %s", detector.last_note)
+            detector.last_note = ""
+        if hit:
             trigger("double clap")
 
     if cfg.getboolean("wake_phrase_on", fallback=True) and sys.platform == "win32":
