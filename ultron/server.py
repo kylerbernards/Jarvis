@@ -12,6 +12,7 @@ Endpoints
   POST /improvements/review    run the self-review now                         [token]
   POST /sms                    Twilio webhook for texts from Kyler's phone     [Twilio signature]
   GET  /sms/consent            public page carriers read when the number is registered
+  GET  /privacy /terms         public Privacy Policy and Terms carriers require
   /mcp/                        the iCloud bridge for the Claude app (MCP)       [OAuth sign-in]
   /mcp/<ULTRON_TOKEN>/         same bridge, key in the link (for other tools)
   /authorize /token /register  OAuth sign-in for the Claude app connector
@@ -81,21 +82,61 @@ def e164(number: str) -> str:
 
 CARRIER_KEYWORDS = {"STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "START", "UNSTOP", "HELP", "INFO"}
 
-CONSENT_PAGE = """<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Ultron text messages</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 16px}</style>
-</head><body>
-<h1>Ultron text messages</h1>
-<p>Ultron is a private personal assistant used by one person, its owner. It sends text
-messages only to the owner's own mobile phone number. The owner opted in by entering their
-own number into the assistant's settings themselves. No one else is ever texted, and phone
-numbers are never shared, sold or used for marketing.</p>
+BRAND = "Ultron personal assistant"
+PAGE_HEAD = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title>
+<style>body{{font:16px/1.5 system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 16px}}</style>
+</head><body><h1>{title}</h1>"""
+OPT_IN_CONFIRMATION = (
+    "Ultron: You're subscribed to your personal assistant texts (reminders, email and "
+    "calendar alerts, replies). Msg frequency varies. Msg & data rates may apply. "
+    "Reply HELP for help, STOP to opt out."
+)
+
+CONSENT_PAGE = PAGE_HEAD.format(title="Ultron text messages") + f"""
+<p>{BRAND} is a private AI assistant used by one person, its owner (a sole proprietor).
+It texts only the owner's own mobile phone. No one else is ever texted.</p>
+<p><b>How the owner opts in:</b> the owner texts the keyword START from their own phone to the
+assistant's number. The assistant replies:</p>
+<blockquote>{OPT_IN_CONFIRMATION}</blockquote>
+<p>Nothing is sent before this opt-in. The number is never advertised.</p>
 <p><b>What is sent:</b> reminders the owner set, alerts about the owner's own email and
 calendar, and replies to texts the owner sends. Message frequency varies, usually a few
 messages a day. Message and data rates may apply.</p>
 <p><b>Stop or get help:</b> reply STOP to stop all messages, START to resume, or HELP for help.</p>
-<p><b>Privacy:</b> message content is used only to run the assistant for its owner and is
-never shared with third parties for marketing.</p>
+<p><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms &amp; Conditions</a></p>
+</body></html>"""
+
+PRIVACY_PAGE = PAGE_HEAD.format(title="Privacy Policy") + f"""
+<p>This Privacy Policy covers {BRAND}, a private AI assistant run by a sole proprietor for
+their own use.</p>
+<p><b>What we collect:</b> the owner's mobile phone number, the text messages exchanged with
+the assistant, and the owner's own email, calendar and reminders that the assistant reads to
+do its job.</p>
+<p><b>How it is used:</b> only to run the assistant for its owner: sending the owner
+reminders and alerts and answering the owner's texts. Data is stored on the assistant's
+private server.</p>
+<p><b>We do not sell or share your SMS opt-in data or personal information with third
+parties for marketing purposes.</b> Mobile opt-in data and consent are never shared with
+anyone.</p>
+<p>Reply STOP to opt out of texts at any time. Contact: reply HELP to the assistant's number.</p>
+</body></html>"""
+
+TERMS_PAGE = PAGE_HEAD.format(title="Terms & Conditions") + f"""
+<p>These terms cover text messages from {BRAND}, a private AI assistant run by a sole
+proprietor for their own use.</p>
+<h2>SMS Terms</h2>
+<ul>
+<li><b>Program:</b> {BRAND} texts its owner reminders, alerts about the owner's own email and
+calendar, and replies to the owner's texts.</li>
+<li><b>Opt-in:</b> the owner opts in by texting START to the assistant's number.</li>
+<li><b>Frequency:</b> message frequency varies, usually a few messages a day.</li>
+<li><b>Message and data rates may apply.</b></li>
+<li><b>Opt-out:</b> reply STOP at any time to stop all messages. Reply START to resume.</li>
+<li><b>Help:</b> reply HELP for help.</li>
+<li>Carriers are not liable for delayed or undelivered messages.</li>
+</ul>
+<p>See the <a href="/privacy">Privacy Policy</a>.</p>
 </body></html>"""
 
 
@@ -128,6 +169,31 @@ def send_sms(settings: Settings, text: str) -> None:
     Client(settings.twilio_account_sid, settings.twilio_auth_token).messages.create(
         to=e164(settings.owner_phone), from_=e164(settings.twilio_from_number), body=text[:1500]
     )
+
+
+def point_twilio_at_ultron(settings: Settings) -> str:
+    """Make texts to Ultron's number reach /sms, so nobody has to set it in Twilio's console.
+
+    Sets the number's incoming-message webhook, and tells any Messaging Service that
+    holds the number to use the number's own webhook.
+    """
+    if not (settings.sms_configured and settings.public_base_url):
+        return "skipped"
+    from twilio.rest import Client
+
+    client = Client(settings.twilio_account_sid, settings.twilio_auth_token)
+    url = f"{settings.public_base_url}/sms"
+    numbers = client.incoming_phone_numbers.list(phone_number=e164(settings.twilio_from_number))
+    if not numbers:
+        return "number not found"
+    number = numbers[0]
+    if number.sms_url != url:
+        number.update(sms_url=url, sms_method="POST")
+    for service in client.messaging.v1.services.list():
+        sids = {p.sid for p in client.messaging.v1.services(service.sid).phone_numbers.list()}
+        if number.sid in sids and not service.use_inbound_webhook_on_number:
+            client.messaging.v1.services(service.sid).update(use_inbound_webhook_on_number=True)
+    return "ok"
 
 
 class AddMcpSlash:
@@ -174,6 +240,13 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
             for alert in alerts:
                 await asyncio.to_thread(send_sms, settings, alert)
 
+    async def connect_twilio() -> None:
+        try:
+            result = await asyncio.to_thread(point_twilio_at_ultron, settings)
+            svc.store.audit("ultron", "twilio_webhook", result)
+        except Exception as exc:
+            svc.store.audit("ultron", "tool_error", f"twilio webhook: {exc}")
+
     async def reflect_loop() -> None:
         while True:
             await asyncio.sleep(REFLECT_INTERVAL_SECONDS)
@@ -187,6 +260,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
         tasks = [asyncio.create_task(reflect_loop())] if brain.client else []
         if settings.sms_configured:
             tasks.append(asyncio.create_task(watch_loop()))
+            tasks.append(asyncio.create_task(connect_twilio()))
             if settings.icloud_configured:
                 tasks.append(asyncio.create_task(reminder_loop()))
         async with bridge.session_manager.run():
@@ -284,7 +358,10 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
                 svc.store.audit("ultron", "tool_error", f"sms send: {exc}")
 
         body = str(form.get("Body", ""))
-        if body.strip().upper() in CARRIER_KEYWORDS:  # Twilio answers these itself
+        keyword = body.strip().upper()
+        if keyword in {"START", "UNSTOP"}:
+            return sms_reply(OPT_IN_CONFIRMATION)
+        if keyword in CARRIER_KEYWORDS:  # Twilio answers these itself
             return sms_reply("")
         task = asyncio.create_task(answer(body))
         pending_replies.add(task)
@@ -297,6 +374,14 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
 
         Carriers ask for this when the texting number is registered."""
         return CONSENT_PAGE
+
+    @app.get("/privacy", response_class=HTMLResponse)
+    def privacy() -> str:
+        return PRIVACY_PAGE
+
+    @app.get("/terms", response_class=HTMLResponse)
+    def terms() -> str:
+        return TERMS_PAGE
 
     app.include_router(build_hud_router(brain, require_token))
     app.include_router(build_spotify_router(svc.spotify, settings.token, require_token))
