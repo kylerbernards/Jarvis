@@ -39,6 +39,7 @@ class Settings:
     spotify_client_secret: str = ""
     canvas_url: str = "https://canvas.uoregon.edu"
     canvas_token: str = ""
+    canvas_token_expires: str = ""
     data_dir: Path = field(default_factory=lambda: Path("./data"))
 
     @property
@@ -83,6 +84,7 @@ def load_settings(env_file: str | os.PathLike | None = ".env") -> Settings:
         spotify_client_secret=e("SPOTIFY_CLIENT_SECRET", "").strip(),
         canvas_url=e("CANVAS_URL", "").strip() or "https://canvas.uoregon.edu",
         canvas_token=e("CANVAS_TOKEN", "").strip(),
+        canvas_token_expires=e("CANVAS_TOKEN_EXPIRES", "").strip(),
         # Railway tells us where an attached volume is mounted; use it so memory survives updates.
         data_dir=Path(e("RAILWAY_VOLUME_MOUNT_PATH", "") or e("ULTRON_DATA_DIR", "./data")),
     )

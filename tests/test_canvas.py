@@ -32,7 +32,9 @@ class FakeCanvasApi:
                 {"id": 1, "name": "WR 121 College Composition", "course_code": "WR 121",
                  "enrollments": [{"type": "student", "computed_current_score": 93.5, "computed_current_grade": "A"}]},
                 {"id": 2, "name": "BI 211 General Biology", "course_code": "BI 211",
-                 "enrollments": [{"type": "student", "computed_current_score": 81.2, "computed_current_grade": "B-"}]},
+                 "enrollments": [{"type": "student", "computed_current_score": 81.2, "computed_current_grade": "B-",
+                                  "current_period_computed_current_score": None,
+                                  "current_period_computed_current_grade": None}]},
                 {"id": 3, "access_restricted_by_date": True},
             ])
         if path == "/api/v1/planner/items":
@@ -126,3 +128,12 @@ def test_brief_without_canvas():
     settings = Settings(token=TOKEN)
     svc = Ultron(settings, Store(), mail=FakeMail(), calendar=FakeCalendar(), weather_fn=list, news_fn=list)
     assert svc.brief_data()["schoolwork"] is None
+
+
+def test_token_expiry_warning():
+    cv, _ = make()
+    cv.settings.canvas_token_expires = (cv.now().date() + timedelta(days=3)).isoformat()
+    assert cv.status()["token_days_left"] == 3
+    assert cv.brief()["access_expires_in_days"] == 3
+    cv.settings.canvas_token_expires = (cv.now().date() + timedelta(days=20)).isoformat()
+    assert "access_expires_in_days" not in cv.brief()

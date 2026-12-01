@@ -82,7 +82,20 @@ class Canvas:
         return bool(self.base and self.settings.canvas_token)
 
     def status(self) -> dict:
-        return {"url_set": bool(self.base), "token_set": bool(self.settings.canvas_token)}
+        out = {"url_set": bool(self.base), "token_set": bool(self.settings.canvas_token)}
+        if (days := self.token_days_left()) is not None:
+            out["token_days_left"] = days
+        return out
+
+    def token_days_left(self) -> int | None:
+        """Days until the access token expires (UO caps tokens at 30 days), from CANVAS_TOKEN_EXPIRES."""
+        raw = self.settings.canvas_token_expires.strip()
+        if not raw:
+            return None
+        try:
+            return (date.fromisoformat(raw[:10]) - self.now().date()).days
+        except ValueError:
+            return None
 
     def now(self) -> datetime:
         return datetime.now(self.tz)
@@ -134,8 +147,11 @@ class Canvas:
                 continue
             enr = next((e for e in c.get("enrollments", []) if e.get("type") in ("student", "StudentEnrollment")),
                        (c.get("enrollments") or [{}])[0])
-            score = enr.get("current_period_computed_current_score", enr.get("computed_current_score"))
-            grade = enr.get("current_period_computed_current_grade", enr.get("computed_current_grade"))
+            # Grading-period fields come back null at UO, so fall back to the course total.
+            score = next((v for v in (enr.get("current_period_computed_current_score"),
+                                      enr.get("computed_current_score")) if v is not None), None)
+            grade = next((v for v in (enr.get("current_period_computed_current_grade"),
+                                      enr.get("computed_current_grade")) if v is not None), None)
             out.append({"id": c["id"], "name": c["name"], "code": c.get("course_code", ""),
                         "term": (c.get("term") or {}).get("name", ""),
                         "score": score, "grade": grade})
@@ -267,6 +283,9 @@ class Canvas:
         due = [a for a in self.upcoming(days=2)
                if a["due"] and datetime.fromisoformat(a["due"]).date() <= (today or self.now().date()) + timedelta(days=1)]
         out: dict[str, Any] = {"due_soon": [{k: a[k] for k in ("title", "course", "due_text")} for a in due[:8]]}
+        days_left = self.token_days_left()
+        if days_left is not None and days_left <= 5:
+            out["access_expires_in_days"] = max(days_left, 0)
         try:
             out["missing"] = [{k: a[k] for k in ("title", "course")} for a in self.missing()[:5]]
         except CanvasError:

@@ -46,7 +46,8 @@ so write plain sentences with no markdown, lists or emoji, under 170 words.
 Order: a one-line greeting with the date, weather, today's schedule (times in
 12-hour form), reminders due, schoolwork from Canvas (what's due today and
 tomorrow with course and time, anything missing, and new course announcements
-in a few words), which unread emails actually matter (skip
+in a few words; if access_expires_in_days is there, say Canvas access runs out in
+that many days and to ask Claude to renew it), which unread emails actually matter (skip
 newsletters and promotions; name the sender and the point), any approvals
 waiting, two or three headlines, and if there are improvement ideas, one line
 offering to go over them. Skip sections with no data without

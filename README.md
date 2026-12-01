@@ -82,7 +82,8 @@ You need these. Ultron never asks for your main Apple password.
    copy the token and put it in Railway as `CANVAS_TOKEN`. `CANVAS_URL` defaults to
    `https://canvas.uoregon.edu`; set it for another school. Ultron can then say what's due,
    what's missing, grades, newly graded work and announcements, and the startup brief
-   mentions work due today and tomorrow. It never submits or posts anything.
+   mentions work due today and tomorrow. It never submits or posts anything. UO caps tokens
+   at 30 days: set `CANVAS_TOKEN_EXPIRES` (YYYY-MM-DD) and the brief warns 5 days ahead.
 
 Without an API key the server still works: the brief is a plain summary and chat is off.
 
