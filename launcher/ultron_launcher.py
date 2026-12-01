@@ -38,7 +38,7 @@ BLOCK = 320  # 20 ms
 
 def load_config() -> configparser.SectionProxy:
     cfg = configparser.ConfigParser()
-    cfg.read(HERE / "launcher_config.ini", encoding="utf-8")
+    cfg.read(HERE / "launcher_config.ini", encoding="utf-8-sig")  # tolerate the BOM PowerShell adds
     if "ultron" not in cfg:
         sys.exit("Missing launcher_config.ini. Copy launcher_config.example.ini and fill it in.")
     return cfg["ultron"]
@@ -175,7 +175,7 @@ def listen(cfg: configparser.SectionProxy) -> None:
     import sounddevice as sd  # needs a microphone; imported here so the rest can be tested anywhere
 
     detector = ClapDetector(sensitivity=cfg.getfloat("sensitivity", fallback=6.0),
-                            min_level=cfg.getfloat("min_level", fallback=0.003))
+                            min_level=cfg.getfloat("min_level", fallback=0.001))
     busy = threading.Event()
     lock = threading.Lock()
 
@@ -210,12 +210,16 @@ def calibrate(seconds: int = 10) -> None:
     levels = np.sqrt(np.mean(np.square(blocks), axis=1))
     quiet = float(np.median(levels[: len(levels) // 2]))
     peak = float(levels.max())
-    print(f"Background level {quiet:.4f}, loudest clap {peak:.4f}, ratio {peak / max(quiet, 1e-4):.1f}x")
+    print(f"Background level {quiet:.5f}, loudest clap {peak:.5f}, ratio {peak / max(quiet, 1e-5):.1f}x, "
+          f"raw peak {float(np.abs(audio).max()):.4f}")
     print("Set sensitivity a bit below that ratio (default 6).")
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    handlers: list[logging.Handler] = [logging.FileHandler(HERE / "launcher.log", encoding="utf-8")]
+    if sys.stdout is not None:  # pythonw has no console
+        handlers.append(logging.StreamHandler())
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", handlers=handlers)
     parser = argparse.ArgumentParser()
     parser.add_argument("--calibrate", action="store_true")
     parser.add_argument("--test", action="store_true", help="Run the startup once without clapping")
@@ -223,13 +227,21 @@ def main() -> None:
     if args.calibrate:
         calibrate()
         return
-    cfg = load_config()
+    try:
+        cfg = load_config()
+    except Exception:
+        LOG.exception("Could not read launcher_config.ini")
+        raise
     if args.test:
         busy = threading.Event()
         busy.set()
         start_up(cfg, busy)
         return
-    listen(cfg)
+    try:
+        listen(cfg)
+    except Exception:
+        LOG.exception("Launcher stopped")
+        raise
 
 
 if __name__ == "__main__":

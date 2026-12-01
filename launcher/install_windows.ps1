@@ -21,7 +21,7 @@ if (-not (Test-Path "$here\launcher_config.ini")) {
     $cfg = (Get-Content "$here\launcher_config.example.ini" -Raw)
     $cfg = $cfg -replace "server_url = .*", "server_url = $server"
     $cfg = $cfg -replace "token = .*", "token = $token"
-    Set-Content -Path "$here\launcher_config.ini" -Value $cfg -Encoding UTF8
+    [IO.File]::WriteAllText("$here\launcher_config.ini", $cfg)  # UTF-8 without BOM
     Write-Host "Saved launcher_config.ini."
 }
 

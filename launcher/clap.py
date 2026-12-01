@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 @dataclass
 class ClapDetector:
     sensitivity: float = 6.0      # spike must be this many times the background level
-    min_level: float = 0.003      # and at least this loud (0..1 full scale); laptop mic arrays are quiet
+    min_level: float = 0.001      # and at least this loud (0..1 full scale); laptop mic arrays are quiet
     max_clap_len: float = 0.15    # a clap is over within this many seconds
     min_gap: float = 0.15         # seconds between the two claps
     max_gap: float = 0.9
