@@ -342,10 +342,23 @@ class Ultron:
 
     # ---- memory ------------------------------------------------------------------
 
-    def remember(self, topic: str, fact: str) -> str:
-        fid = self.store.remember(topic, fact)
+    def remember(self, topic: str, fact: str, source: str = "conversation") -> str:
+        fid = self.store.remember(topic, fact, source)
         self.sync_memory_note()
         return f"Noted (#{fid})."
+
+    def correct_memory(self, fact_id: int, fact: str) -> str:
+        if not self.store.update_fact(fact_id, fact, source="conversation"):
+            return f"No memory #{fact_id}."
+        self.sync_memory_note()
+        return f"Memory #{fact_id} updated."
+
+    def forget_memory(self, fact_id: int) -> str:
+        """Only when Kyler asks Ultron to forget something (it's Ultron's own memory, not Kyler's files)."""
+        if not self.store.forget(fact_id):
+            return f"No memory #{fact_id}."
+        self.sync_memory_note()
+        return f"Forgotten (#{fact_id})."
 
     def sync_memory_note(self) -> None:
         """Keep the "Ultron/Memory" note in Kyler's Obsidian vault in step with saved facts."""
@@ -381,7 +394,9 @@ class Ultron:
             for f in facts:
                 fid, text = f"mem:{f.get('id')}", str(f.get("fact", ""))
                 label = text if len(text) <= 42 else text[:40].rsplit(" ", 1)[0] + "…"
-                g["nodes"].append({"id": fid, "label": label, "kind": "memory", "folder": "Ultron's memory", "text": text})
+                how = " I noticed this from your accounts." if f.get("source") == "observed" else " You told me this."
+                g["nodes"].append({"id": fid, "label": label, "kind": "memory", "folder": "Ultron's memory",
+                                   "text": text + how, "source": f.get("source") or "conversation"})
                 g["links"].append({"source": f"mem:{(f.get('topic') or 'general').lower()}", "target": fid})
         from .brain_sources import build
 
