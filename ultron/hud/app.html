@@ -249,6 +249,8 @@
   .orb-disc { position: absolute; inset: 13px; border-radius: 50%; overflow: hidden; background: #0d1a26; border: 1px solid rgba(127, 214, 255, .25); display: grid; place-items: center;
     font: 600 22px var(--display); color: #6f8799; animation: orbSpin 12s linear infinite; }
   .orb-disc img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .hw-g.urgent .rw { background: rgba(255, 122, 217, .12); border-color: var(--hot); }
+  .hw-g.urgent .rw .r { color: #ff9be3; }
   .orb-txt { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .orb-t { font: 600 19px/1.2 var(--display); color: #f2f9ff; text-shadow: 0 0 14px rgba(127,214,255,.35); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .orb-a { font: 400 12px var(--mono); color: #a9bccb; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1109,6 +1111,53 @@ TOPICS.playlists = {
     return `You've got ${plural(p.length, "playlist")}. ${andList(p.slice(0, 12).map(x => clean(x.name)))}${p.length > 12 ? `, and ${p.length - 12} more` : ""}. Say shuffle and a name to start one.`; },
   cues: (d) => (d && d.playlists || []).slice(0, 12).map(x => clean(x.name)),
 };
+// ---- homework (Canvas): the "Due list" panel Kyler picked (2026-11-30) ----
+const HW = /\b(homework|assignments?|canvas|coursework|school ?work|class ?work|webwork|quiz(zes)?|exams?)\b|\bwhat('?s| is| do i have)\b[^.?!]*\bdue\b/i;
+const hwDay = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: PT });
+const hwLong = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: PT });
+const hwHour = new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: PT });
+const hwCourse = (c) => clean(String(c || "").split(" (")[0]) || "Class";
+function hwGroups(d) {
+  const today = ymd.format(new Date()), tmr = ymd.format(new Date(Date.now() + 864e5)), wk = ymd.format(new Date(Date.now() + 6 * 864e5));
+  const groups = [];
+  (d.upcoming || []).filter(a => a.due && !a.done).forEach(a => {
+    const dt = new Date(a.due), key = ymd.format(dt); let g = groups.find(x => x.key === key);
+    if (!g) { const night = +hwHour.format(dt) >= 17;
+      g = { key, items: [], hot: key === today,
+        label: key === today ? `${night ? "Tonight" : "Today"} · ${hwDay.format(dt)}` : key === tmr ? `Tomorrow · ${hwDay.format(dt)}` : hwDay.format(dt),
+        spoken: key === today ? (night ? "Tonight" : "Today") : key === tmr ? "Tomorrow" : (key <= wk ? hwLong.format(dt) : `Next ${hwLong.format(dt)}`) };
+      groups.push(g); }
+    g.items.push({ course: hwCourse(a.course), title: clean(a.title).replace(/^(week \d+\s+)?(capstone\s+)?assignment:\s*(submit\s+)?/i, "") || clean(a.title), time: clock(a.due), spokenTime: spokenClock(a.due) });
+  });
+  // three or more from one class on one day become one row ("Do WW 4.1, 4.2, 4.3a")
+  groups.forEach(g => { const out = [];
+    g.items.forEach(it => { const same = g.items.filter(x => x.course === it.course);
+      if (same.length < 3) return out.push(it); if (out.some(x => x.course === it.course)) return;
+      const words = same.map(x => x.title.split(" ")); let n = 0;
+      while (words.every(w => w.length > n + 1 && w[n] === words[0][n])) n++;
+      const pre = words[0].slice(0, n).join(" ");
+      out.push({ course: it.course, title: (pre ? pre + " " : "") + same.map(x => x.title.split(" ").slice(n).join(" ")).join(", "),
+        time: same.every(x => x.time === it.time) ? `${same.length} items · ${it.time}` : `${same.length} items`, spokenTime: it.spokenTime, count: same.length }); });
+    g.items = out; });
+  return groups;
+}
+TOPICS.homework = {
+  side: "left",
+  test: HW,
+  prep: () => api("/canvas/api/upcoming?days=10"),
+  build: (d) => { if (!d || !d.connected || !d.upcoming) return null; const G = hwGroups(d), n = G.reduce((t, g) => t + g.items.reduce((u, x) => u + (x.count || 1), 0), 0);
+    if (!G.length) return panel("08", "Homework", "Canvas · UO", `<div class="rows"><div class="rw in"><span class="k">Canvas</span><span class="t">Nothing due in the next 10 days</span><span class="r"></span></div></div>`);
+    let cue = 0;
+    return panel("08", "Homework", `${n} due · 10 days`, G.map(g => { const html = `<div class="sub in">${esc(g.label)}</div><div class="hw-g${g.hot ? " urgent" : ""}">${rows(g.items.map(x => [x.course, x.title, x.time, ""]), cue)}</div>`; cue += g.items.length; return html; }).join("")); },
+  say: (d) => { if (!d || !d.connected) return "Canvas isn't connected yet."; if (!d.upcoming) return clean(d.error || unavailable("Canvas"));
+    const G = hwGroups(d); if (!G.length) return "Nothing's due in the next ten days. Enjoy it.";
+    const all = G.flatMap(g => g.items), n = all.reduce((t, x) => t + (x.count || 1), 0), oneTime = all.every(x => x.spokenTime === all[0].spokenTime);
+    const parts = G.slice(0, 5).map(g => `${g.spoken}, ${andList(g.items.map(x => `${x.title} for ${x.course}${oneTime ? "" : ` at ${x.spokenTime}`}`))}.`);
+    return `You've got ${plural(n, "assignment")} due in the next ten days. ${parts.join(" ")}${G.length > 5 ? " And more after that." : ""}${oneTime ? ` Everything's due at ${all[0].spokenTime}.` : ""}`; },
+  cues: (d) => (d && d.upcoming ? hwGroups(d).slice(0, 5).flatMap(g => g.items.map(x => x.title)) : []),
+};
+// homework questions open only the homework panel, not the calendar, week or reminders
+for (const k of ["calendar", "reminders"]) { const t = TOPICS[k].test; TOPICS[k].test = { test: (q) => !HW.test(q) && t.test(q) }; }
 const BRIEF_KEYS = ["mail", "weather", "calendar"];
 const FALLBACK = async (q) => { const r = await api("/chat", { method: "POST", body: JSON.stringify({ text: q, channel: "hud" }) });
   return clean(String(r.text || "").replace(/[*#_`>]/g, "").replace(/\n+/g, " ")); };
@@ -1491,7 +1540,8 @@ $("lock-form").addEventListener("submit", async (e) => { e.preventDefault(); con
 ["lock"].forEach(id => { $(id).addEventListener("pointerdown", (e) => e.stopPropagation()); $(id).addEventListener("pointerup", (e) => e.stopPropagation()); });
 if (!getKey()) showLock(); else data().catch(() => {});
 // ---- now playing (Spotify): the Orbit panel sits in the corner while music plays ----
-ORDER.push("music", "playlists");
+ORDER.push("music", "playlists", "homework");
+{ const t = BIG.week.test; BIG.week.test = { test: (q) => !HW.test(q) && t.test(q) }; }
 let NP = null, npAt = 0, npTimer = null, npHide = null;
 const mmss = (ms) => { const s = Math.max(0, Math.round((ms || 0) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 async function npPoll(force) {
