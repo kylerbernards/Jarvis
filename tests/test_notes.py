@@ -393,4 +393,6 @@ def test_brain_graph_shows_weather_and_headlines(tmp_path):
     assert by["wx:0"]["kind"] == "weather" and "Rain likely" in by["wx:0"]["text"] and ("wx:", "wx:0") in pairs
     ev = next(n for n in g["nodes"] if n["label"] == "Midterm")
     assert ("wx:0", ev["id"]) in pairs  # Thursday's weather links to Thursday's events
+    wx = next(n for n in g["nodes"] if n["id"] == "wx:0")
+    assert wx["day"] == "Thursday" and wx["temp"] == "48\u00b0F" and wx["sky"] == "Rain"  # the timeline places weather by day
     assert by["news:0"]["kind"] == "news" and ("news:", "news:0") in pairs
