@@ -553,7 +553,14 @@ def calendar_agent_self_test(brain: "Brain") -> str:
         if not ev.get("made_by_ultron") or ev.get("status") == "TENTATIVE":
             problems.append("not a normal Ultron event")
         if ev["uid"] not in {e["uid"] for e in svc.calendar_events(days_back=0, days_ahead=8)}:
-            problems.append("not visible to the brain view")
+            problems.append("not in calendar_events")
+        if hasattr(svc, "brain_graph"):
+            graph = svc.brain_graph()
+            if not any(n.get("kind") == "event" and str(n.get("id", "")).startswith(f"cal:{ev['uid']}:")
+                       for n in graph.get("nodes", [])):
+                problems.append("not in the brain view")
+        else:
+            problems.append("brain view has no calendar yet")
     finally:
         for e in new:
             if e.get("made_by_ultron"):
