@@ -8,8 +8,13 @@ interface (already loaded, hidden) and closes this window.
 from __future__ import annotations
 
 import sys
+import threading
 
 import webview
+
+# The window's web view is white until the page has drawn, and that showed as a white flash over the whole
+# screen as the start-up began (recording 2026-12-01). With --fade-in the window stays off the screen until then.
+FADE_IN = "--fade-in" in sys.argv[2:]
 
 
 class Api:
@@ -35,6 +40,9 @@ def see_through(window, when: str) -> None:
         def apply() -> None:
             form.BackColor = Color.Black
             form.TransparencyKey = Color.Black
+            if FADE_IN:  # park it off the screen until the page has drawn
+                from System.Drawing import Point
+                form.Location = Point(-32000, -32000)
 
         if form.InvokeRequired:
             form.Invoke(Action(apply))
@@ -46,9 +54,37 @@ def see_through(window, when: str) -> None:
         print(f"see-through setup failed at {when}: {exc!r}", flush=True)
 
 
+SHOWN: list[str] = []
+
+
+def show(window, why: str) -> None:
+    """Makes the window visible once the page has drawn its first frames (or after a few seconds, regardless)."""
+    if SHOWN or not FADE_IN:
+        return
+    SHOWN.append(why)
+    try:
+        from System import Action
+        from webview.platforms.winforms import BrowserView
+
+        form = BrowserView.instances[window.uid]
+
+        def apply() -> None:
+            from System.Drawing import Point
+            form.Location = Point(0, 0)
+
+        form.Invoke(Action(apply))
+        print(f"see-through: window shown ({why})", flush=True)
+    except Exception as exc:
+        print(f"showing the window failed: {exc!r}", flush=True)
+
+
 def handler(window, name):
     def on_event() -> None:  # takes nothing, so pywebview passes nothing
         see_through(window, name)
+        if name == "loaded":
+            threading.Timer(0.1, show, (window, "page drawn")).start()
+        elif name == "before_show":
+            threading.Timer(4.0, show, (window, "timeout")).start()
     return on_event
 
 

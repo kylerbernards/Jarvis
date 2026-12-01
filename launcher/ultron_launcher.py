@@ -262,13 +262,14 @@ def bring_to_front(title: str = "Ultron", wait: float = 15.0) -> bool:
 
 
 def play_start_up_overlay(cfg: configparser.SectionProxy, on_ready=None,
-                          script: str = "boot_overlay.py") -> subprocess.Popen | None:
+                          script: str = "boot_overlay.py", extra: tuple[str, ...] = (),
+                          on_drawn: threading.Event | None = None) -> subprocess.Popen | None:
     """Plays the start-up dial in a see-through window over the desktop (boot_overlay.py).
     Returns the still-open overlay once the dial has flown in (screen white), or None if it couldn't run."""
     pythonw = Path(sys.executable).with_name("pythonw.exe")
     exe = str(pythonw if pythonw.exists() else sys.executable)
     try:
-        proc = subprocess.Popen([exe, str(HERE / script), hud_url(cfg, "?overlay&bootonly")],
+        proc = subprocess.Popen([exe, str(HERE / script), hud_url(cfg, "?overlay&bootonly"), *extra],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception as exc:
@@ -288,6 +289,8 @@ def play_start_up_overlay(cfg: configparser.SectionProxy, on_ready=None,
                     return
             elif line:
                 LOG.warning("Start-up window: %s", line)
+                if on_drawn is not None and line.startswith("see-through: window shown"):
+                    on_drawn.set()
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
@@ -359,19 +362,31 @@ def open_interface_smooth(cfg: configparser.SectionProxy, edge: str) -> bool:
         user32.InternalGetWindowText(hwnd, buf, 256)
         return buf.value
 
+    drawn = threading.Event()
+    # Edge flashed a white window as the dial appeared when both opened at once, and its "exit full screen"
+    # message showed for a frame (recordings 2026-12-01). So Edge opens once the dial is on screen, and every
+    # new Edge window is see-through until it is shown.
+    faded: set[int] = set()
+
     def launch() -> None:
+        ready_at = time.time()
+        drawn.wait(4)  # the dial is on screen
         try:
             before = _edge_windows()
             si = subprocess.STARTUPINFO()
             si.dwFlags |= 1  # STARTF_USESHOWWINDOW
             si.wShowWindow = 0  # SW_HIDE
-            at = int((time.time() + DIAL_SECONDS) * 1000)  # when the dial will reach white, on this PC's clock
+            at = int((ready_at + DIAL_SECONDS) * 1000)  # when the dial will reach white, on this PC's clock
             subprocess.Popen(interface_command(cfg, edge, f"?live&wait&fade=1.0&at={at}"), startupinfo=si)
             state["launched"] = True
             hidden: list[float] = []
             t0 = time.monotonic()
             while not state["booted"] and time.monotonic() - t0 < 40:
                 for hwnd in _edge_windows() - before:  # keep Edge's new windows hidden until the dial is done
+                    if hwnd not in faded:  # see-through from birth, so not even one frame shows
+                        faded.add(hwnd)
+                        user32.SetWindowLongW(hwnd, -20, user32.GetWindowLongW(hwnd, -20) | 0x80000)  # WS_EX_LAYERED
+                        user32.SetLayeredWindowAttributes(hwnd, 0, 0, 2)  # LWA_ALPHA 0
                     if user32.IsWindowVisible(hwnd):
                         user32.ShowWindowAsync(hwnd, 0)  # never wait on a busy Edge, or its pop-ups slip through
                         hidden.append(round(time.monotonic() - t0, 2))
@@ -384,7 +399,7 @@ def open_interface_smooth(cfg: configparser.SectionProxy, edge: str) -> bool:
         finally:
             state["done"].set()
 
-    overlay = play_start_up_overlay(cfg, on_ready=launch)
+    overlay = play_start_up_overlay(cfg, on_ready=launch, extra=("--fade-in",), on_drawn=drawn)
     state["booted"] = True
     if not state["launched"]:
         return False
@@ -398,6 +413,9 @@ def open_interface_smooth(cfg: configparser.SectionProxy, edge: str) -> bool:
         return True
     user32.keybd_event(0x12, 0, 0, 0)  # Alt tap: lets us bring a window forward
     user32.keybd_event(0x12, 0, 2, 0)
+    for h in faded:  # the dial is white over everything now, so make Edge solid again underneath it
+        user32.SetLayeredWindowAttributes(h, 0, 255, 2)
+        user32.SetWindowLongW(h, -20, user32.GetWindowLongW(h, -20) & ~0x80000)
     user32.ShowWindow(hwnd, 5)  # SW_SHOW
     user32.BringWindowToTop(hwnd)
     user32.SetForegroundWindow(hwnd)
