@@ -299,6 +299,29 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
             calendar_check["write_test"] = f"failed: {exc}"
         svc.store.audit("ultron", "calendar_self_test", str(calendar_check))
 
+    try:
+        voice_chat_check: dict = json.loads(svc.store.get("voice_chat.test", "") or "{}") or {"result": "not run"}
+    except ValueError:
+        voice_chat_check = {"result": "not run"}
+
+    def check_voice_chat() -> None:
+        """Prove the new talking path works with the real AI (streams, answers, opens a panel). Runs at start
+        until it has passed once (at most 3 tries, about 1-2 cents each)."""
+        nonlocal voice_chat_check
+        tries = int(svc.store.get("voice_chat.tries", "0") or 0)
+        if voice_chat_check.get("result") == "ok" or tries >= 3:
+            return
+        svc.store.set("voice_chat.tries", str(tries + 1))
+        voice_chat_check = {"result": "running"}
+        try:
+            from .agent import voice_chat_self_test
+
+            voice_chat_check = voice_chat_self_test(brain)
+        except Exception as exc:
+            voice_chat_check = {"result": f"failed: {type(exc).__name__}: {exc}"[:300]}
+        svc.store.set("voice_chat.test", json.dumps(voice_chat_check))
+        svc.store.audit("ultron", "voice_chat_self_test", json.dumps(voice_chat_check)[:500])
+
     async def connect_twilio() -> None:
         try:
             result = await asyncio.to_thread(point_twilio_at_ultron, settings)
@@ -337,6 +360,8 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
         tasks = [asyncio.create_task(reflect_loop()), asyncio.create_task(learn_loop())] if brain.client else []
         if settings.icloud_configured and run_calendar_check:
             threading.Thread(target=check_calendar, daemon=True).start()
+        if brain.client and run_calendar_check:  # same switch: tests don't run start-up self-tests
+            threading.Thread(target=check_voice_chat, daemon=True).start()
         if settings.sms_configured:
             tasks.append(asyncio.create_task(connect_twilio()))
         if settings.telegram_configured:
@@ -377,6 +402,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
                 "voice_error": voice.last_error,
                 "voice_ok": voice.ok,
                 "calendar": calendar_check,
+                "voice_chat": voice_chat_check,
                 "learning": learn.status(svc.store),
                 # True when the data folder is a mounted volume, so memory survives redeploys
                 "memory_saved": bool(os.environ.get("RAILWAY_VOLUME_MOUNT_PATH"))

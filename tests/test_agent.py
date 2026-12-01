@@ -142,3 +142,19 @@ def test_typed_and_old_voice_replies_keep_their_style_until_kyler_switches():
     svc = Ultron(Settings(), Store(), mail=FakeMail(), calendar=FakeCalendar(), weather_fn=lambda: [], news_fn=lambda: [])
     assert "speaking out loud" not in Brain(svc).system_prompt()
     assert "Your screen" in Brain(svc).system_prompt(voice=True)
+
+
+def test_voice_chat_self_test_checks_the_real_path():
+    from ultron.agent import voice_chat_self_test
+    client, _ = stream_client([
+        sse([{"type": "tool_use", "id": "tu1", "name": "screen", "input": {"action": "show", "panel": "weather"}}],
+            stop="tool_use"),
+        sse([{"type": "text", "text": "Four. The weather's up for you."}]),
+    ])
+    svc = Ultron(Settings(), Store(), mail=FakeMail(), calendar=FakeCalendar(), weather_fn=lambda: [], news_fn=lambda: [])
+    out = voice_chat_self_test(Brain(svc, client=client))
+    assert out["result"] == "ok" and out["first_words_seconds"] is not None
+
+    client, _ = stream_client([sse([{"type": "text", "text": "**Four**"}])])
+    out = voice_chat_self_test(Brain(svc, client=client))
+    assert out["result"].startswith("failed") and "weather" in out["result"] and "markdown" in out["result"]

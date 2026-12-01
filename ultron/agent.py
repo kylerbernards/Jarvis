@@ -735,3 +735,34 @@ def calendar_agent_self_test(brain: "Brain") -> str:
     if any(e["uid"] in {x["uid"] for x in new} for e in svc.calendar.events(*window)):
         problems.append("test event not deleted")
     return "ok" if not problems else "failed: " + ", ".join(problems)
+
+
+VOICE_CHAT_TEST = "Quick check: what's two plus two? And put the weather up for me."
+
+
+def voice_chat_self_test(brain: "Brain") -> dict:
+    """One real spoken-style request through the new voice path (the same one the screen uses), so Ultron's own
+    health page shows the real AI streams, opens a panel and answers before Kyler ever tries it."""
+    import time
+
+    if not brain.client:
+        return {"result": "skipped: no Claude API key"}
+    t0, first, pieces, screen, text = time.monotonic(), None, 0, [], ""
+    for item in brain.chat_stream(VOICE_CHAT_TEST, channel="selftest"):
+        if "text" in item:
+            first = first if first is not None else round(time.monotonic() - t0, 1)
+            pieces += 1
+            text += item["text"]
+        if "screen" in item:
+            screen.append(item["screen"])
+    problems = []
+    if pieces < 2:
+        problems.append(f"reply came in {pieces} piece(s), not streamed")
+    if not any(w in text.lower() for w in ("four", " 4")) and "4" not in text:
+        problems.append("didn't answer the question")
+    if {"action": "show", "panel": "weather"} not in screen:
+        problems.append("didn't put the weather up")
+    if any(ch in text for ch in "*#"):
+        problems.append("markdown in a spoken reply")
+    return {"result": "ok" if not problems else "failed: " + ", ".join(problems),
+            "first_words_seconds": first, "total_seconds": round(time.monotonic() - t0, 1), "said": text.strip()[:200]}
