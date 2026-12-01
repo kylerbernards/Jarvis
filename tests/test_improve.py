@@ -72,3 +72,17 @@ def test_reflect_saves_lessons_and_ideas_but_changes_no_code():
     assert "too long" in sent[0]["messages"][0]["content"]
     # nothing new since: no second model call
     assert reflect(Brain(s, client=client)) == {"lessons": [], "improvements": []}
+
+
+def test_message_my_phone_sends_to_linked_telegram(monkeypatch):
+    import ultron.telegram as tg
+
+    sent = []
+    monkeypatch.setattr(tg, "call", lambda settings, method, **p: sent.append(p) or {})
+    svc = Ultron(Settings(telegram_bot_token="x"), Store(), mail=FakeMail(), calendar=FakeCalendar(),
+                 weather_fn=lambda: [], news_fn=lambda: [])
+    tool = {t.name: t for t in make_tools(svc)}["message_my_phone"]
+    assert tool.call({"text": "hi"}).startswith("Not sent")
+    svc.store.set(tg.OWNER_KEY, "42")
+    assert tool.call({"text": "Milk, eggs"}) == "Sent to Kyler's phone."
+    assert sent == [{"chat_id": "42", "text": "Milk, eggs"}]

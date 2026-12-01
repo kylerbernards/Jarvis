@@ -354,12 +354,31 @@ def make_tools(svc: Ultron) -> list:
         """
         return svc.canvas.ask(what, course, days)
 
+    @beta_tool
+    @logged
+    def message_my_phone(text: str) -> str:
+        """Send Kyler a message on their phone (Ultron's Telegram chat). Kyler is the only
+        person it can reach, so it needs no approval. Use it when Kyler says "text me",
+        "send that to my phone", "send me the list", etc. Send the actual content they asked
+        for, written to read well on a phone, not a note that you sent it.
+
+        Args:
+            text: The message to send.
+        """
+        from . import telegram
+
+        if telegram.send(svc.settings, svc.store, text):
+            svc.store.audit("ultron", "messaged_phone", text[:200])
+            return "Sent to Kyler's phone."
+        return "Not sent: Ultron's Telegram chat isn't set up or linked yet."
+
     return [
         list_email, search_email, read_email, mark_email_read, file_email, draft_email,
         request_send_email, request_delete_email, list_events, add_event, request_delete_event,
         list_reminders, add_reminder, complete_reminder, request_delete_reminder,
         remember, recall, get_weather, list_pending_approvals,
         record_lesson, propose_improvement, list_improvements, spotify, canvas,
+        message_my_phone,
     ]
 
 
