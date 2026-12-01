@@ -130,6 +130,31 @@ def send_sms(settings: Settings, text: str) -> None:
     )
 
 
+def point_twilio_at_ultron(settings: Settings) -> str:
+    """Make texts to Ultron's number reach /sms, so nobody has to set it in Twilio's console.
+
+    Sets the number's incoming-message webhook, and tells any Messaging Service that
+    holds the number to use the number's own webhook.
+    """
+    if not (settings.sms_configured and settings.public_base_url):
+        return "skipped"
+    from twilio.rest import Client
+
+    client = Client(settings.twilio_account_sid, settings.twilio_auth_token)
+    url = f"{settings.public_base_url}/sms"
+    numbers = client.incoming_phone_numbers.list(phone_number=e164(settings.twilio_from_number))
+    if not numbers:
+        return "number not found"
+    number = numbers[0]
+    if number.sms_url != url:
+        number.update(sms_url=url, sms_method="POST")
+    for service in client.messaging.v1.services.list():
+        sids = {p.sid for p in client.messaging.v1.services(service.sid).phone_numbers.list()}
+        if number.sid in sids and not service.use_inbound_webhook_on_number:
+            client.messaging.v1.services(service.sid).update(use_inbound_webhook_on_number=True)
+    return "ok"
+
+
 class AddMcpSlash:
     """Serve /mcp/<token> the same as /mcp/<token>/ instead of redirecting.
 
@@ -174,6 +199,13 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
             for alert in alerts:
                 await asyncio.to_thread(send_sms, settings, alert)
 
+    async def connect_twilio() -> None:
+        try:
+            result = await asyncio.to_thread(point_twilio_at_ultron, settings)
+            svc.store.audit("ultron", "twilio_webhook", result)
+        except Exception as exc:
+            svc.store.audit("ultron", "tool_error", f"twilio webhook: {exc}")
+
     async def reflect_loop() -> None:
         while True:
             await asyncio.sleep(REFLECT_INTERVAL_SECONDS)
@@ -187,6 +219,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
         tasks = [asyncio.create_task(reflect_loop())] if brain.client else []
         if settings.sms_configured:
             tasks.append(asyncio.create_task(watch_loop()))
+            tasks.append(asyncio.create_task(connect_twilio()))
             if settings.icloud_configured:
                 tasks.append(asyncio.create_task(reminder_loop()))
         async with bridge.session_manager.run():

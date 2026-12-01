@@ -192,3 +192,9 @@ def test_strangers_and_bad_signatures_are_ignored(monkeypatch):
         stop = {"From": "+15415550100", "Body": "STOP"}
         assert c.post("/sms", data=stop, headers=_signed(stop)).status_code == 200
     assert sent == []
+
+
+def test_twilio_setup_skips_without_keys():
+    from ultron.server import point_twilio_at_ultron
+
+    assert point_twilio_at_ultron(Settings(token=TOKEN)) == "skipped"
