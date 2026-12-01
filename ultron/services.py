@@ -17,6 +17,7 @@ from .config import Settings
 from .icloud.calendar import ICloudCalendar, due_today
 from .icloud.mail import ICloudMail
 from .canvas import Canvas, CanvasError
+from .notes import NoteError, Notes
 from .spotify import Spotify
 from .store import Store
 
@@ -63,6 +64,7 @@ class Ultron:
             calendar = ICloudCalendar(settings.icloud_username, settings.icloud_app_password, settings.timezone)
         self.spotify = spotify or Spotify(settings, store)
         self.canvas = canvas or Canvas(settings)
+        self.notes = Notes(settings)
         self._mail = mail
         self._calendar = calendar
         self._weather_fn = weather_fn or (lambda: info.weather(settings.lat, settings.lon, periods=4))
@@ -156,10 +158,50 @@ class Ultron:
 
     def remember(self, topic: str, fact: str) -> str:
         fid = self.store.remember(topic, fact)
+        self.sync_memory_note()
         return f"Noted (#{fid})."
+
+    def sync_memory_note(self) -> None:
+        """Keep the "Ultron/Memory" note in Kyler's Obsidian vault in step with saved facts."""
+        if not self.notes.root.exists():  # vault not set up on this server
+            return
+        try:
+            self.notes.write_memory_note(self.store.recall("", limit=1000))
+        except OSError as exc:
+            self.store.audit("ultron", "tool_error", f"memory note: {exc}")
 
     def recall(self, query: str = "") -> list[dict]:
         return self.store.recall(query)
+
+    # ---- Obsidian notes ------------------------------------------------------------
+
+    def notes_action(self, action: str, note: str = "", text: str = "", query: str = "") -> str:
+        """One entry point for Ultron's Obsidian vault (used by the brain and the Claude connector)."""
+        import json
+
+        n = self.notes
+        try:
+            if action == "list":
+                return json.dumps(n.list(note), ensure_ascii=False)
+            if action == "search":
+                return json.dumps(n.search(query or note), ensure_ascii=False)
+            if action == "read":
+                return json.dumps(n.read(note), ensure_ascii=False)
+            if action == "create":
+                result = n.write(note, text)
+            elif action == "replace":
+                result = n.write(note, text, overwrite=True)
+            elif action == "append":
+                result = n.append(note, text)
+            elif action == "delete":
+                found = n.read(note)["note"]
+                return self._ask("trash_note", {"note": found}, f"move note {found!r} to Obsidian's trash")
+            else:
+                return "Unknown action. Use list, search, read, create, append, replace or delete."
+        except NoteError as exc:
+            return str(exc)
+        self.store.audit("ultron", "note_" + action, note[:200])
+        return result + " It reaches Kyler's Obsidian on the next sync."
 
     # ---- approvals -------------------------------------------------------------
 
@@ -187,6 +229,8 @@ class Ultron:
                 self.calendar.delete_event(p["uid"])
             elif action == "delete_reminder":
                 self.calendar.delete_reminder(p["uid"])
+            elif action == "trash_note":
+                self.notes.trash(p["note"])
             else:
                 raise ValueError(f"Unknown action {action}")
         except Exception as exc:  # report, don't crash the server
