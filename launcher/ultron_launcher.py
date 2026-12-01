@@ -338,7 +338,7 @@ def _edge_windows() -> set[int]:
 
 
 DIAL_SECONDS = 12.8  # start-up window READY -> dial reaches white is 12.3-12.5 s (launcher.log, 2026-11-30)
-SMOOTH_START_UP = False  # True once recordings show it's reliable; until then only Claude's test start-ups use it
+SMOOTH_START_UP = True  # Kyler's start-up: Edge opens hidden behind the dial (3 clean recorded runs in a row, 2026-12-01)
 
 
 def open_interface_smooth(cfg: configparser.SectionProxy, edge: str) -> bool:
