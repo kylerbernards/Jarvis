@@ -195,10 +195,18 @@
   }
 
   // ---------------------------------------------------------------- actions
+  // ?demo=brain (screen-recorder test): plays a fixed sequence without sound
+  const DEMO = new URLSearchParams(location.search).get("demo") === "brain";
+  function quietSpeak(text, onIdx, run) {
+    return new Promise((done) => { const ws = [...text.matchAll(/\S+/g)]; let k = 0;
+      const step = () => { if (run !== window.__hud.run || k >= ws.length) { onIdx(text.length); return done(); }
+        const m = ws[k++]; onIdx(m.index + m[0].length); window.__hud.wordPulse?.(0.6 + Math.min(m[0].length, 9) * 0.07); setTimeout(step, 190); };
+      step(); });
+  }
   async function say(text, sp) {
     const hud = window.__hud, run = hud.newRun();
     if (sp) speakingBadge(true, "Ultron is reading");
-    await hud.speak(text, (i) => { if (sp) onWord(sp, i); }, run);
+    await (DEMO ? quietSpeak : hud.speak)(text, (i) => { if (sp) onWord(sp, i); }, run);
     if (sp && spoken === sp) speakingBadge(false, run === hud.run ? "Done reading" : "Stopped");
     if (run === hud.run) hud.done();
   }
@@ -302,6 +310,18 @@
     c.addEventListener("wheel", (e) => { e.preventDefault(); goal.k = Math.max(0.2, Math.min(5, goal.k * (e.deltaY < 0 ? 1.15 : 1 / 1.15))); }, { passive: false });
     els.panel.addEventListener("pointerdown", (e) => e.stopPropagation());
     els.panel.addEventListener("pointerup", (e) => e.stopPropagation());
+  }
+
+  if (DEMO) {   // wait for the interface, then: open, MATH 241, chain rule, everything, close (about 30 s)
+    const frames = []; window.__brainFrames = frames;
+    (function tick(t) { frames.push(t); if (frames.length < 4000) requestAnimationFrame(tick); })(performance.now());
+    const ready = () => window.__hud && document.getElementById("ui") && !document.getElementById("ui").hidden;
+    const go = async () => { if (!ready()) return setTimeout(go, 300); await wait(2500);
+      for (const [q, ms] of [["show me my brain", 4500], ["show me MATH 241", 7000], ["read me chain rule", 9000], ["show me everything", 3500], ["close it", 2500]]) {
+        handle(q); await wait(ms); }
+      const d = frames.slice(1).map((t, i) => t - frames[i]).sort((a, b) => a - b);
+      console.log("[brain demo] frames", d.length, "median ms", d[d.length >> 1]?.toFixed(1), "p95 ms", d[Math.floor(d.length * .95)]?.toFixed(1), "max ms", d[d.length - 1]?.toFixed(1)); };
+    addEventListener("load", go);
   }
 
   window.__brain = { handle, open: (q) => openBrain(q || "show me my brain"), close: () => close(true), get isOpen() { return open; },
