@@ -1224,11 +1224,20 @@ function clearPanels() {
   shown.forEach(w => { w.classList.add("out"); setTimeout(() => w.remove(), 400); }); shown = [];
   document.querySelector(".ui").classList.remove("haspanel");
 }
+// Panels Kyler asks for stay up until Kyler says to close them (Kyler 2026-12-01). Asking again refreshes it in place.
 function popPanel(key, html) {
   const T = TOPICS[key];
+  const old = shown.find(w => w.dataset.topic === key);
+  if (old) { old.innerHTML = html; shown = shown.filter(w => w !== old).concat(old); shown.forEach(w => w.classList.toggle("past", w !== old)); return old; }
   shown.forEach(w => w.classList.add("past")); document.querySelector(".ui").classList.add("haspanel");
   const w = document.createElement("div"); w.className = "pw"; w.dataset.topic = key; w.innerHTML = html;
   $("pcol-" + T.side).appendChild(w); shown.push(w); return w;
+}
+function closePanel(key) {
+  const w = shown.find(x => x.dataset.topic === key); if (!w) return false;
+  w.classList.add("out"); setTimeout(() => w.remove(), 400); shown = shown.filter(x => x !== w);
+  if (shown.length) shown[shown.length - 1].classList.remove("past"); else document.querySelector(".ui").classList.remove("haspanel");
+  return true;
 }
 
 function caption(text, upto, you) {
@@ -1252,8 +1261,11 @@ async function fetchVoice(text) {
 }
 function speakPiece(text, onIdx, myRun) {
   setState("Thinking");
-  return fetchVoice(text).then((v) => {
-    if (myRun !== runId) { onIdx(text.length); return; }
+  return fetchVoice(text).then((v) => playVoice(text, v, onIdx, myRun));
+}
+function playVoice(text, v, onIdx, myRun) {
+  {
+    if (myRun !== runId) { onIdx(text.length); return Promise.resolve(); }
     if (!v || !v.audio) return speakBuiltIn(text, onIdx, myRun);
     return new Promise((resolve) => {
       stopVoice(); try { speechSynthesis.cancel(); } catch {}
@@ -1275,7 +1287,7 @@ function speakPiece(text, onIdx, myRun) {
       a.onerror = backup;
       a.play().catch(backup);
     });
-  });
+  }
 }
 
 // the computer's built-in voice; calls onIdx(charIndex) as words go by (real word timings when the browser gives them, an estimate otherwise)
@@ -1304,7 +1316,79 @@ function speakBuiltIn(text, onIdx, myRun) {
   });
 }
 
-async function answer(question) {
+// Every question goes to Ultron's real brain (Kyler 2026-12-01: talk about anything, sound natural, answer fast).
+// Panels for what Kyler asks about pop up straight away and stay up; Ultron starts speaking its first sentence
+// while it's still writing the rest.
+const PANEL_WORDS = "panels?|screen|everything|all of (it|them)|(the |my |that |this )?(e-?mails?|mail|inbox|message|calendar|schedule|week|weather|forecast|homework|assignments?|due list|playlists?|music|song|now playing)( panel)?";
+const CLOSE_PANELS = new RegExp(`^(please |ultron,? |okay,? |ok,? )*(close|hide|clear|take down|get rid of|dismiss|put away|remove)( up)? (${PANEL_WORDS}|it|that|this|them|those)( down| away| off| now| please)*[.!]?$|^(clear|close) (the |my )?screen\\b|^(that'?s all|i'?m done with (it|that|those|the panels?))[.!]?$`, "i");
+const PANEL_OF = { mail: /e-?mails?|mail|inbox|message/i, calendar: /calendar|schedule/i, week: /\bweek\b/i, weather: /weather|forecast/i,
+  homework: /homework|assignments?|due list/i, playlists: /playlists?/i, music: /music|song|now playing/i };
+function closeByVoice(q) {
+  const named = Object.keys(PANEL_OF).filter(k => PANEL_OF[k].test(q));
+  if (!named.length || /\b(everything|all|screen|panels)\b/i.test(q)) { const any = shown.length || bigOpen; clearPanels(); closeBig(); return any; }
+  let did = false;
+  for (const k of named) { if (k === "week" || (k === "mail" && bigOpen && $("big").textContent.includes("From inbox"))) { if (bigOpen) { closeBig(); did = true; } } else if (closePanel(k)) did = true; }
+  if (!did && named.includes("mail") && bigOpen) { closeBig(); did = true; }
+  return did;
+}
+function onScreen() { return shown.map(w => w.dataset.topic).concat(bigOpen ? ["big view: " + (bigKindOpen || "")] : []); }
+let bigKindOpen = "";
+// put a panel up for Kyler (from the words they used, or because Ultron's brain asked for it)
+async function showTopic(key, question, myRun) {
+  const T = TOPICS[key]; if (!T) return null;
+  let ctx = null; if (T.prep) { try { ctx = await T.prep(question); } catch { ctx = { error: true }; } }
+  if (myRun !== runId) return null;
+  const html = T.build(ctx, question), el = html ? popPanel(key, html) : null;
+  const cues = typeof T.cues === "function" ? T.cues(ctx) : (T.cues || []);
+  if (el) setTimeout(() => { el.querySelectorAll(".rw, .sub").forEach(r => r.classList.add("in")); if (T.onCue) cues.forEach((c, i) => T.onCue(el, i)); }, 420);
+  return el ? { el, cues, fired: new Set() } : null;
+}
+async function showBig(kind, question, myRun) {
+  const B = BIG[kind]; let ctx = null;
+  if (B.prep) { try { ctx = await B.prep(question); } catch { ctx = { only: "x" }; } }
+  if (myRun !== runId || (ctx && ctx.only)) return null;
+  const b = openBig(kind, ctx); bigKindOpen = kind;
+  return { el: b, cues: typeof B.cues === "function" ? B.cues(ctx) : (B.cues || []), fired: new Set(), big: true };
+}
+async function onScreenAction(a, question, myRun, lit) {
+  if (!a) return;
+  if (a.action === "close_all") { clearPanels(); closeBig(); return; }
+  if (a.action === "close") { if (a.panel === "week") closeBig(); else if (a.panel === "brain") { if (window.__brain && window.__brain.isOpen) window.__brain.close(); } else closePanel(a.panel); return; }
+  if (a.panel === "brain") { if (window.__brain && !window.__brain.isOpen) window.__brain.open(); return; }
+  if (a.panel === "week") { if (!(bigOpen && bigKindOpen === "week")) { const x = await showBig("week", question, myRun); if (x) lit.push(x); } return; }
+  if (TOPICS[a.panel] && !shown.some(w => w.dataset.topic === a.panel)) { const x = await showTopic(a.panel, question, myRun); if (x) lit.push(x); }
+}
+// light up the rows Ultron is talking about as it says them
+function lightCues(lit, said) {
+  const low = said.toLowerCase();
+  for (const p of lit) (p.cues || []).forEach((c, ci) => {
+    if (!c || p.fired.has(ci) || !low.includes(String(c).toLowerCase())) return; p.fired.add(ci);
+    p.el.querySelectorAll(".rw.hot, p.hot, .day.hot").forEach(r => r.classList.remove("hot"));
+    p.el.querySelectorAll(`[data-cue="${ci}"]`).forEach(r => { r.classList.add("in", "hot"); if (p.big) r.scrollIntoView({ block: "nearest", behavior: "smooth" }); });
+    if (p.onCue) p.onCue(p.el, ci);
+  });
+}
+// split the reply into speakable pieces: the first sentence goes out as soon as it's written
+function takeSentences(buf, first, final) {
+  const out = []; let rest = buf;
+  for (;;) {
+    const m = rest.match(/^[\s\S]*?[.!?…](["')\]]*)(\s+|$)/);
+    if (!m || (!final && m[0].length === rest.length && !/\s$/.test(m[0]))) break;
+    let piece = m[0];
+    // later pieces: join short sentences so the voice flows (fewer, longer clips)
+    while (!(first && !out.length) && piece.trim().length < 60) {
+      const n = rest.slice(piece.length).match(/^[\s\S]*?[.!?…](["')\]]*)(\s+|$)/);
+      if (!n || (!final && piece.length + n[0].length === rest.length && !/\s$/.test(n[0]))) break;
+      piece += n[0];
+    }
+    out.push(piece.trim()); rest = rest.slice(piece.length);
+    if (!rest) break;
+  }
+  if (final && rest.trim()) { out.push(rest.trim()); rest = ""; }
+  return { out: out.filter(Boolean), rest };
+}
+const spoken = (t) => clean(String(t || "").replace(/[*#_`>|]/g, "").replace(/\[(.*?)\]\(.*?\)/g, "$1"));
+async function answerClassic(question) {   // the old way, until Kyler switches to the new one
   if (muted) { if (UNMUTE.test(question)) setMuted(false); else caption("Muted. Tap the core to unmute me.", 999, question); return; }
   if (UNMUTE.test(question)) { const t = "I'm already listening."; const r = ++runId; await speakPiece(t, (i) => caption(t, i, question), r); speaking = false; return; }
   if (MUTE.test(question)) { closeBig(); clearPanels(); const t = "Going quiet."; const r = ++runId; await speakPiece(t, (i) => caption(t, i, question), r); if (r === runId) setMuted(true); return; }
@@ -1357,6 +1441,67 @@ async function answer(question) {
   }
   if (myRun === runId) { speaking = false; setState("Listening"); }
 }
+// Kyler tries the new way on the test copy first (?talk2), then it becomes the default.
+const TALK2 = new URLSearchParams(location.search).has("talk2");
+async function answer(question) { return TALK2 ? answerNew(question) : answerClassic(question); }
+async function answerNew(question) {
+  if (muted) { if (UNMUTE.test(question)) setMuted(false); else caption("Muted. Tap the core to unmute me.", 999, question); return; }
+  if (UNMUTE.test(question)) { const t = "I'm already listening."; const r = ++runId; await speakPiece(t, (i) => caption(t, i, question), r); speaking = false; return; }
+  if (MUTE.test(question)) { closeBig(); clearPanels(); const t = "Going quiet."; const r = ++runId; await speakPiece(t, (i) => caption(t, i, question), r); if (r === runId) setMuted(true); return; }
+  if (window.__brain && await window.__brain.handle(question)) return;   // "show me my brain" and its voice controls (brain.js)
+  const myRun = ++runId; try { speechSynthesis.cancel(); } catch {} stopVoice();
+  if (CLOSE_PANELS.test(question.trim()) && (shown.length || bigOpen)) {   // instant: no need to wait for the brain
+    closeByVoice(question); const t = "Done."; await speakPiece(t, (i) => caption(t, i, question), myRun);
+    if (myRun === runId) { speaking = false; setState("Listening"); } return;
+  }
+  setState("Thinking");
+  // what Kyler asked to see pops up right away (and stays up), while the brain writes its answer
+  const lit = [], pops = [];
+  const bigKind = Object.keys(BIG).find(k => BIG[k].test.test(question));
+  if (bigKind) pops.push(showBig(bigKind, question, myRun).then(x => { if (x) lit.push(x); }));
+  else {
+    const keys = BRIEF.test(question) ? BRIEF_KEYS : ORDER.filter(k => TOPICS[k].test.test(question));
+    keys.forEach((k, i) => pops.push(wait(i * 380).then(() => showTopic(k, question, myRun)).then(x => { if (x) lit.push(x); })));
+  }
+  // stream the brain's reply and speak it sentence by sentence; the next sentence's voice is fetched while one plays
+  const queue = []; let ended = false, wake = null, said = "", buf = "", first = true;
+  const push = (t) => { queue.push({ text: t, voice: fetchVoice(t) }); if (wake) { wake(); wake = null; } };
+  const player = (async () => {
+    for (;;) {
+      if (myRun !== runId) return;
+      if (!queue.length) { if (ended) return; await new Promise(r => (wake = r)); continue; }
+      const { text, voice } = queue.shift(), base = said ? said.length + 1 : 0;
+      said = said ? said + " " + text : text;
+      const full = said;
+      await playVoice(text, await voice, (i) => { if (myRun !== runId) return; caption(full, base + i, question); lightCues(lit, full.slice(0, base + i)); }, myRun);
+    }
+  })();
+  try {
+    const r = await fetch("/chat/stream", { method: "POST", headers: { Authorization: "Bearer " + getKey(), "Content-Type": "application/json" },
+      body: JSON.stringify({ text: question, channel: "hud", screen: onScreen() }) });
+    if (r.status === 401) { showLock(); throw new Error("key"); }
+    if (!r.ok || !r.body) throw new Error("HTTP " + r.status);
+    const reader = r.body.getReader(), dec = new TextDecoder(); let line = "";
+    for (;;) {
+      if (myRun !== runId) { try { reader.cancel(); } catch {} break; }
+      const { value, done } = await reader.read(); if (done) break;
+      line += dec.decode(value, { stream: true });
+      let nl; while ((nl = line.indexOf("\n")) >= 0) {
+        const raw = line.slice(0, nl); line = line.slice(nl + 1); if (!raw.trim()) continue;
+        let item; try { item = JSON.parse(raw); } catch { continue; }
+        if (item.error) throw new Error("brain");
+        if (item.screen) pops.push(onScreenAction(item.screen, question, myRun, lit));
+        if (item.text) { buf += item.text; const t = takeSentences(buf, first, false); buf = t.rest; t.out.map(spoken).filter(Boolean).forEach(x => { push(x); first = false; }); }
+      }
+    }
+    const t = takeSentences(buf, first, true); t.out.map(spoken).filter(Boolean).forEach(push);
+  } catch (e) {
+    if (myRun === runId && !queue.length && !said) push(e && e.message === "key" ? "I need my access key again." : "Sorry, I lost my train of thought there. Try me again?");
+  }
+  ended = true; if (wake) { wake(); wake = null; }
+  await player; await Promise.all(pops).catch(() => {});
+  if (myRun === runId) { lightCues(lit, said); speaking = false; setState("Listening"); }
+}
 // where each cue word first appears, in order (so a name said twice lights the right row)
 function cuePositions(text, cues) {
   const low = text.toLowerCase(); let from = 0;
@@ -1404,7 +1549,7 @@ const BIG = {
 let bigOpen = false;
 function openBig(kind, ctx) {
   const b = $("big"); b.innerHTML = `<div class="pw" style="--dx:0px"><button class="x" type="button" aria-label="Close">&times;</button>${BIG[kind].build(ctx)}</div>`;
-  b.hidden = false; bigOpen = true; document.querySelector(".ui").classList.add("bigmode");
+  b.hidden = false; bigOpen = true; bigKindOpen = kind; document.querySelector(".ui").classList.add("bigmode");
   b.querySelector(".x").addEventListener("click", closeBig);
   return b;
 }
@@ -1609,7 +1754,7 @@ window.__vid = { startEar, printNow: (ms) => printOf(frames.filter(f => f.t >= p
 window.__ask = answer;   // used by tests
 // what the brain view (brain.js) uses to talk and to move the rest of the interface out of the way
 window.__hud = { speak: (text, onIdx, run) => speakPiece(text, onIdx || (() => {}), run), newRun: () => { try { speechSynthesis.cancel(); } catch {} stopVoice(); return ++runId; },
-  get run() { return runId; }, done: () => { speaking = false; setState("Listening"); }, setState, clearPanels, closeBig, api, wordPulse,
+  get run() { return runId; }, done: () => { speaking = false; setState("Listening"); }, setState, clearPanels, closeBig, api, wordPulse, closePanel,
   fallback: FALLBACK };
 setPalette("nova");
 function online() { const t = greeting() + ". All systems are online. What can I help you with, sir?"; speakPiece(t, (i) => caption(t, i), runId).then(async () => { speaking = false; setState("Listening");

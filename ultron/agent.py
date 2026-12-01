@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import functools
 import json
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 import anthropic
 from anthropic import beta_tool
@@ -46,6 +46,11 @@ Rules you always follow:
   Closing apps, moving or deleting files and power actions go through approval.
 - Money is read-only. You never pay, buy or transfer anything.
 - On a phone (SMS channel) keep replies under 600 characters and use no markdown.
+- You can talk about anything: questions, ideas, advice, explanations, small talk, opinions.
+  Never act like you only handle a fixed list of topics. If Kyler asks for something none of
+  your tools can do yet, say so plainly and naturally (for example "I can't do that one yet,
+  but I'll work on getting it added"), call propose_improvement with what they asked for, and
+  offer the closest thing you can do right now. Never pretend you did it.
 
 Your past replies in the conversation end with "[Ultron's record of tools actually run
 for this reply: ...]". The system writes that line, not you: trust it. Never claim you ran a
@@ -60,6 +65,26 @@ Always be getting better (Kyler's standing rule):
   setting or code change, call propose_improvement. You never change your own code
   or rules yourself; Kyler reviews every proposal.
 """
+
+VOICE_STYLE = """
+You are speaking out loud right now. Kyler is talking to you by voice through your screen
+on their PC or phone, and every word you write is read aloud by your voice. So:
+- Talk like a real person in a relaxed conversation, not like a report or a menu. Use
+  contractions, vary how you phrase things, react to what Kyler said, and keep your dry wit.
+  Never open with stock lines like "Certainly" or "Here is your summary".
+- Usually one to three sentences. Go longer only when Kyler asks for detail, a story or an
+  explanation. Answer first; skip preamble.
+- Plain spoken sentences only: no markdown, lists, headings, emoji, links or symbols. Say
+  times the way people say them ("seven tonight", "two thirty").
+"""
+
+SCREEN_STYLE = """- Your screen: panels for mail, calendar, the week, weather, homework, playlists, the song
+  playing and the brain view. Use the screen tool to put one up when it would help or when
+  Kyler asks to see something, and to close panels when Kyler asks. Panels stay up until
+  Kyler says to close them, so if Kyler asks you to keep something up, just say it's staying
+  up; never call the tool again for that. Don't describe the panels' looks.
+"""
+
 
 BRIEF_INSTRUCTIONS = """Kyler just started you up. Deliver the startup brief, spoken aloud,
 so write plain sentences with no markdown, lists or emoji, under 170 words.
@@ -467,6 +492,34 @@ def make_tools(svc: Ultron) -> list:
     ]
 
 
+PANELS = ("mail", "calendar", "week", "weather", "homework", "playlists", "music", "brain")
+
+
+def screen_tool(actions: list[dict]):
+    """The screen tool for one spoken reply: what it asks for is sent to Ultron's screen."""
+
+    @beta_tool
+    def screen(action: str, panel: str = "") -> str:
+        """Put a panel up on Ultron's screen or take panels down. Panels stay up until Kyler asks to close them.
+
+        Args:
+            action: "show" (put a panel up), "close" (take one panel down) or "close_all" (clear the screen).
+            panel: For show and close, one of: mail, calendar, week, weather, homework, playlists, music, brain.
+        """
+        action, panel = action.strip().lower(), panel.strip().lower()
+        if action not in ("show", "close", "close_all"):
+            return "Unknown action. Use show, close or close_all."
+        if action != "close_all" and panel not in PANELS:
+            return "Unknown panel. Use one of: " + ", ".join(PANELS)
+        if any(a == {"action": action, "panel": panel} for a in actions):
+            return "Already done."
+        actions.append({"action": action, "panel": panel})
+        return {"show": f"The {panel} panel is up and stays up.", "close": f"The {panel} panel is closed.",
+                "close_all": "The screen is clear."}[action]
+
+    return screen
+
+
 RECORD_PREFIX = "\n\n[Ultron's record of tools actually run for this reply: "
 
 
@@ -485,8 +538,14 @@ class Brain:
         )
         self.tools = make_tools(svc)
 
-    def system_prompt(self) -> str:
+    def system_prompt(self, voice: bool = False) -> str:
+        return "".join(b["text"] for b in self.system_blocks(voice))
+
+    def system_blocks(self, voice: bool = False) -> list[dict]:
+        """The system prompt in two parts: the fixed rules first (cached, so each reply starts faster and
+        costs less), then what changes (memory, lessons, the time)."""
         s = self.svc.settings
+        fixed = PERSONALITY.format(city=s.city, tz=s.timezone) + (VOICE_STYLE + SCREEN_STYLE if voice else "")
         facts = self.svc.store.all_facts_text() or "(nothing saved yet)"
         lessons = self.svc.store.lessons_text() or "(none yet)"
         try:
@@ -494,13 +553,14 @@ class Brain:
         except OSError:
             about = ""
         about_text = f"\nKyler's own \"About me\" note (Kyler wrote it; trust it):\n{about}\n" if about else ""
-        return (
-            PERSONALITY.format(city=s.city, tz=s.timezone)
-            + f"\nWhat you remember about Kyler:\n{facts}\n"
+        changing = (
+            f"\nWhat you remember about Kyler:\n{facts}\n"
             + about_text
             + f"\nLessons you have learned (follow them):\n{lessons}\n"
             + f"\nCurrent local time: {self.svc.now():%A %Y-%m-%d %H:%M}"
         )
+        return [{"type": "text", "text": fixed, "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": changing}]
 
     def _final_text(self, message: Any) -> str:
         if getattr(message, "stop_reason", None) == "refusal":
@@ -516,7 +576,7 @@ class Brain:
         runner = self.client.beta.messages.tool_runner(
             model=self.svc.settings.model,
             max_tokens=16000,
-            system=self.system_prompt(),
+            system=self.system_blocks(),
             tools=[*self.tools, WEB_SEARCH],
             messages=messages,
             output_config={"effort": "medium"},
@@ -536,6 +596,58 @@ class Brain:
         # Ultron later "remembers" not doing things it did (and saves wrong lessons about it).
         self.svc.store.add_message(channel, "assistant", reply + action_record(used))
         return reply
+
+    def chat_stream(self, text: str, channel: str = "hud", screen: list[str] | None = None) -> Iterator[dict]:
+        """Talk by voice: yields {"text": ...} pieces as the reply is written (so Ultron can start speaking
+        the first sentence straight away) and {"screen": {...}} when Ultron puts up or closes a panel."""
+        if not self.client:
+            yield {"text": "My Claude API key isn't set yet. Add ANTHROPIC_API_KEY and I'm all yours."}
+            return
+        actions: list[dict] = []
+        history = self.svc.store.history(channel, limit=20)
+        messages = [{"role": h["role"], "content": h["content"]} for h in history]
+        on_screen = ", ".join(screen or []) or "nothing"
+        messages.append({"role": "user", "content": f"{text}\n\n[On your screen right now: {on_screen}]"})
+        runner = self.client.beta.messages.tool_runner(
+            model=self.svc.settings.model,
+            max_tokens=16000,
+            system=self.system_blocks(voice=True),
+            tools=[*self.tools, screen_tool(actions), WEB_SEARCH],
+            messages=messages,
+            output_config={"effort": "low"},  # spoken chat: answer fast; it still thinks harder when it needs to
+            cache_control={"type": "ephemeral"},
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            max_iterations=15,
+            stream=True,
+        )
+        said, used, gap = [], [], False
+        try:
+            for stream in runner:  # one model turn each; the runner runs the tools in between
+                for event in stream:
+                    if event.type == "content_block_delta" and getattr(event.delta, "type", "") == "text_delta":
+                        piece = event.delta.text
+                        if gap and said and not said[-1].endswith((" ", "\n")):
+                            piece = " " + piece  # text from before and after a tool call
+                        gap = False
+                        said.append(piece)
+                        yield {"text": piece}
+                final = stream.get_final_message()
+                if final.stop_reason == "refusal" and not said:
+                    said.append("I can't help with that one.")
+                    yield {"text": said[-1]}
+                for block in final.content:
+                    if getattr(block, "type", "") in ("tool_use", "server_tool_use"):
+                        used.append(f"{block.name} {json.dumps(block.input, ensure_ascii=False, default=str)[:160]}")
+                        gap = True
+                while actions:
+                    yield {"screen": actions.pop(0)}
+            while actions:
+                yield {"screen": actions.pop(0)}
+        finally:
+            reply = "".join(said).strip() or "Done."
+            self.svc.store.add_message(channel, "user", text)
+            self.svc.store.add_message(channel, "assistant", reply + action_record(used))
 
     def brief(self) -> str:
         data = self.svc.brief_data()

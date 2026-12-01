@@ -42,7 +42,9 @@ def test_chat_runs_tools_and_remembers_history():
     assert mail.sent == [] and len(svc.store.pending_approvals()) == 1  # model can only queue
     first = sent[0]
     assert first["model"] == "claude-opus-5-5" and first["fallbacks"] == "default"
-    assert "Ultron" in first["system"] and any(t["name"] == "web_search" for t in first["tools"])
+    system = "".join(b["text"] for b in first["system"])
+    assert first["system"][0]["cache_control"] == {"type": "ephemeral"}  # fixed rules cached: faster, cheaper
+    assert "Ultron" in system and "speaking out loud" not in system and any(t["name"] == "web_search" for t in first["tools"])
     tool_result = sent[1]["messages"][-1]["content"][0]
     assert tool_result["type"] == "tool_result" and "approval" in json.dumps(tool_result).lower()
     history = svc.store.history("sms")
@@ -59,3 +61,84 @@ def test_brief_uses_model_and_falls_back():
     assert Brain(svc, client=client).brief() == "Morning. Rain in Eugene."
     client2, _ = fake_client([msg([], stop="refusal")])
     assert Brain(svc, client=client2).brief().startswith("Good ")
+
+
+def sse(content, stop="end_turn"):
+    """A streamed reply, the way the API sends it (server-sent events)."""
+    ev = [("message_start", {"type": "message_start", "message": {**msg([], None), "stop_reason": None}})]
+    for i, block in enumerate(content):
+        if block["type"] == "text":
+            ev.append(("content_block_start", {"type": "content_block_start", "index": i,
+                                               "content_block": {"type": "text", "text": ""}}))
+            for word in block["text"].split(" "):
+                piece = word if word == block["text"].split(" ")[0] else " " + word
+                ev.append(("content_block_delta", {"type": "content_block_delta", "index": i,
+                                                   "delta": {"type": "text_delta", "text": piece}}))
+        else:
+            ev.append(("content_block_start", {"type": "content_block_start", "index": i,
+                                               "content_block": {**block, "input": {}}}))
+            ev.append(("content_block_delta", {"type": "content_block_delta", "index": i,
+                                               "delta": {"type": "input_json_delta", "partial_json": json.dumps(block["input"])}}))
+        ev.append(("content_block_stop", {"type": "content_block_stop", "index": i}))
+    ev.append(("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None},
+                                 "usage": {"output_tokens": 1}}))
+    ev.append(("message_stop", {"type": "message_stop"}))
+    return "".join(f"event: {n}\ndata: {json.dumps(d)}\n\n" for n, d in ev)
+
+
+def stream_client(replies):
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, content=replies.pop(0).encode(), headers={"content-type": "text/event-stream"})
+
+    client = anthropic.Anthropic(
+        api_key="test", http_client=anthropic.DefaultHttpxClient(transport=httpx.MockTransport(handler)), max_retries=0
+    )
+    return client, sent
+
+
+def test_voice_reply_streams_and_can_put_panels_up():
+    client, sent = stream_client([
+        sse([{"type": "tool_use", "id": "tu1", "name": "screen", "input": {"action": "show", "panel": "calendar"}}],
+            stop="tool_use"),
+        sse([{"type": "text", "text": "You're free after three. Want me to block it off?"}]),
+    ])
+    svc = Ultron(Settings(), Store(), mail=FakeMail(), calendar=FakeCalendar(), weather_fn=lambda: [], news_fn=lambda: [])
+    out = list(Brain(svc, client=client).chat_stream("am I free this afternoon", screen=["weather"]))
+    texts = [o["text"] for o in out if "text" in o]
+    assert len(texts) > 3  # arrives a few words at a time, not all at once
+    assert "".join(texts) == "You're free after three. Want me to block it off?"
+    assert {"screen": {"action": "show", "panel": "calendar"}} in out
+    first = sent[0]
+    system = "".join(b["text"] for b in first["system"])
+    assert "speaking out loud" in system and "Your screen" in system and first["output_config"] == {"effort": "low"}
+    assert "On your screen right now: weather" in json.dumps(first["messages"])
+    assert any(t["name"] == "screen" for t in first["tools"])
+    history = svc.store.history("hud")
+    assert history[0]["content"] == "am I free this afternoon"
+    assert history[1]["content"].startswith("You're free after three.") and "screen" in history[1]["content"]
+
+
+def test_screen_tool_never_repeats_itself():
+    from ultron.agent import screen_tool
+    actions = []
+    tool = screen_tool(actions)
+    assert "stays up" in tool.call({"action": "show", "panel": "weather"})
+    assert tool.call({"action": "show", "panel": "weather"}) == "Already done."  # no loop of re-showing
+    assert "Unknown panel" in tool.call({"action": "show", "panel": "toaster"})
+    assert actions == [{"action": "show", "panel": "weather"}]
+
+
+def test_ultron_says_naturally_when_it_cant_do_something_yet():
+    svc = Ultron(Settings(), Store(), mail=FakeMail(), calendar=FakeCalendar(), weather_fn=lambda: [], news_fn=lambda: [])
+    prompt = Brain(svc).system_prompt()
+    assert "I'll work on getting it added" in prompt and "propose_improvement" in prompt
+    assert "You can talk about anything" in prompt
+
+
+def test_typed_and_old_voice_replies_keep_their_style_until_kyler_switches():
+    svc = Ultron(Settings(), Store(), mail=FakeMail(), calendar=FakeCalendar(), weather_fn=lambda: [], news_fn=lambda: [])
+    assert "speaking out loud" not in Brain(svc).system_prompt()
+    assert "Your screen" in Brain(svc).system_prompt(voice=True)
