@@ -36,8 +36,41 @@ SAMPLE_RATE = 16_000
 BLOCK = 320  # 20 ms
 
 
+def upgrade_config(path: Path) -> bool:
+    """Older installs saved the first, too-sensitive clap settings (sensitivity 6, no min_level).
+    Bring those up to the settings Kyler approved, leaving every other line as it is."""
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return False
+    lines = text.splitlines()
+    keys = {ln.split("=", 1)[0].strip().lower(): i for i, ln in enumerate(lines) if "=" in ln and not ln.lstrip().startswith(("#", ";"))}
+    changed = False
+    if "sensitivity" in keys:
+        try:
+            old = float(lines[keys["sensitivity"]].split("=", 1)[1])
+        except ValueError:
+            old = 0.0
+        if old < APPROVED_SENSITIVITY and "min_level" not in keys:
+            lines[keys["sensitivity"]] = f"sensitivity = {APPROVED_SENSITIVITY}"
+            changed = True
+    if "min_level" not in keys:
+        at = keys.get("sensitivity", len(lines) - 1) + 1
+        lines[at:at] = ["# Quietest sound that can count as a clap (0..1). 0.06 ignores talking and typing.",
+                        f"min_level = {APPROVED_MIN_LEVEL}"]
+        changed = True
+    if changed:
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return changed
+
+
 def load_config() -> configparser.SectionProxy:
     cfg = configparser.ConfigParser()
+    try:
+        if upgrade_config(HERE / "launcher_config.ini"):
+            LOG.info("Updated launcher_config.ini to the approved clap settings")
+    except Exception as exc:
+        LOG.warning("Couldn't update launcher_config.ini: %s", exc)
     cfg.read(HERE / "launcher_config.ini", encoding="utf-8-sig")  # tolerate the BOM PowerShell adds
     if "ultron" not in cfg:
         sys.exit("Missing launcher_config.ini. Copy launcher_config.example.ini and fill it in.")

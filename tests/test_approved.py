@@ -112,3 +112,24 @@ def test_voice_is_ultron_british_by_default():
 def test_interface_uses_ultrons_voice_first():
     app = (HUD / "app.html").read_text()
     assert 'fetch("/hud/api/speak"' in app
+
+
+def test_old_too_sensitive_config_is_upgraded(tmp_path):
+    import ultron_launcher as ul
+
+    ini = tmp_path / "launcher_config.ini"
+    ini.write_text("[ultron]\ntoken = secret\nsensitivity = 6.0\nwake_phrase = Ultron power on\n")
+    assert ul.upgrade_config(ini) is True
+    cfg = configparser.ConfigParser()
+    cfg.read(ini)
+    assert cfg.getfloat("ultron", "sensitivity") == 12.0 and cfg.getfloat("ultron", "min_level") == 0.06
+    assert cfg.get("ultron", "token") == "secret" and cfg.get("ultron", "wake_phrase") == "Ultron power on"
+    assert ul.upgrade_config(ini) is False  # only once
+
+
+def test_a_deliberately_tuned_config_is_left_alone(tmp_path):
+    import ultron_launcher as ul
+
+    ini = tmp_path / "launcher_config.ini"
+    ini.write_text("[ultron]\nsensitivity = 9\nmin_level = 0.03\n")
+    assert ul.upgrade_config(ini) is False
