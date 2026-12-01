@@ -28,7 +28,7 @@ import httpx
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from clap import ClapDetector  # noqa: E402
+from clap import APPROVED_MIN_LEVEL, APPROVED_SENSITIVITY, ClapDetector  # noqa: E402
 
 HERE = Path(__file__).parent
 LOG = logging.getLogger("ultron-launcher")
@@ -100,10 +100,41 @@ def hud_url(cfg: configparser.SectionProxy, query: str = "") -> str:
     return cfg["server_url"].rstrip("/") + "/hud" + query + "#key=" + quote(cfg["token"], safe="")
 
 
+def hud_profile() -> str:
+    return os.path.expandvars(r"%LOCALAPPDATA%\UltronHUD")
+
+
+def remember_mic(profile: str, server_url: str) -> bool:
+    """Tell Ultron's own Edge profile that Ultron's page may always use the microphone, so Edge
+    stops asking every time it opens. Only Ultron's page, only in Ultron's own profile."""
+    import json
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(server_url)
+    if not parts.hostname:
+        return False
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    pattern = f"{parts.scheme}://{parts.hostname}:{port},*"
+    prefs_path = Path(profile) / "Default" / "Preferences"
+    try:
+        prefs = json.loads(prefs_path.read_text(encoding="utf-8")) if prefs_path.exists() else {}
+    except (OSError, ValueError):
+        return False
+    mic = (prefs.setdefault("profile", {}).setdefault("content_settings", {})
+           .setdefault("exceptions", {}).setdefault("media_stream_mic", {}))
+    if mic.get(pattern, {}).get("setting") == 1:
+        return False
+    # Chromium time: microseconds since 1601-01-01
+    mic[pattern] = {"last_modified": str(int((time.time() + 11644473600) * 1_000_000)), "setting": 1}
+    prefs_path.parent.mkdir(parents=True, exist_ok=True)
+    prefs_path.write_text(json.dumps(prefs), encoding="utf-8")
+    return True
+
+
 def interface_command(cfg: configparser.SectionProxy, edge: str, query: str = "") -> list[str]:
     """Edge in app mode, full screen, with its own profile so the voice can start without a click."""
     url = hud_url(cfg, query)
-    profile = os.path.expandvars(r"%LOCALAPPDATA%\UltronHUD")
+    profile = hud_profile()
     return [edge, f"--app={url}", "--start-fullscreen", f"--user-data-dir={profile}",
             "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check"]
 
@@ -226,8 +257,9 @@ def play_start_up_overlay(cfg: configparser.SectionProxy) -> subprocess.Popen | 
     reader.join(timeout=40)
     if result.get("BOOTED"):
         return proc
-    LOG.warning("See-through start-up didn't finish (%s); opening the interface with its own start-up",
-                "it never appeared" if not result.get("READY") else "timed out")
+    LOG.warning("See-through start-up didn't finish (%s, exit code %s); opening the interface with its own start-up",
+                "it never appeared" if not result.get("READY") else "it closed early" if proc.poll() is not None else "timed out",
+                proc.poll())
     proc.kill()
     return None
 
@@ -239,6 +271,11 @@ def open_interface(cfg: configparser.SectionProxy) -> None:
         return
     edge = find_edge()
     if edge:
+        try:
+            if remember_mic(hud_profile(), cfg["server_url"]):
+                LOG.info("Edge will now remember the microphone for Ultron")
+        except Exception as exc:
+            LOG.warning("Couldn't save the microphone permission: %s", exc)
         overlay = play_start_up_overlay(cfg) if cfg.getboolean("see_through_start_up", fallback=True) else None
         subprocess.Popen(interface_command(cfg, edge, "?live" if overlay else ""))
         bring_to_front()
@@ -311,8 +348,8 @@ def wake_phrase_loop(cfg: configparser.SectionProxy, trigger) -> None:
 def listen(cfg: configparser.SectionProxy) -> None:
     import sounddevice as sd  # needs a microphone; imported here so the rest can be tested anywhere
 
-    detector = ClapDetector(sensitivity=cfg.getfloat("sensitivity", fallback=6.0),
-                            min_level=cfg.getfloat("min_level", fallback=0.002),
+    detector = ClapDetector(sensitivity=cfg.getfloat("sensitivity", fallback=APPROVED_SENSITIVITY),
+                            min_level=cfg.getfloat("min_level", fallback=APPROVED_MIN_LEVEL),
                             max_clap_len=cfg.getfloat("max_clap_len", fallback=0.2),
                             max_mismatch=cfg.getfloat("max_mismatch", fallback=8.0))
     busy = threading.Event()
@@ -362,7 +399,7 @@ def calibrate(seconds: int = 10) -> None:
     peak = float(levels.max())
     print(f"Background level {quiet:.5f}, loudest clap {peak:.5f}, ratio {peak / max(quiet, 1e-5):.1f}x, "
           f"raw peak {float(np.abs(audio).max()):.4f}")
-    print("Set sensitivity a bit below that ratio (default 6).")
+    print("Set sensitivity a bit below that ratio (default 12).")
 
 
 def main() -> None:

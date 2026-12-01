@@ -63,7 +63,7 @@ def test_routes():
     app = create_app(settings, svc, Brain(svc))
     h = {"Authorization": f"Bearer {TOKEN}"}
     with TestClient(app) as c:
-        assert c.get("/hud/api/voice", headers=h).json() == {"enabled": False}
+        assert c.get("/hud/api/voice", headers=h).json()["enabled"] is False
         assert c.post("/hud/api/speak", json={"text": "hi"}, headers=h).status_code == 404
         assert c.post("/hud/api/speak", json={"text": "hi"}).status_code == 401
         assert c.get("/health").json()["voice"] is False

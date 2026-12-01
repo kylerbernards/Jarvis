@@ -922,6 +922,11 @@ LOCK_HTML = """<div class="lock" id="lock" hidden><form class="pn lock-card" id=
 </form></div>
 """
 APP_CSS = r"""
+  /* The real interface never shows the pretend desktop (that is only for previews), and when the
+     start-up has to play inside Edge it plays on black, not white. Approved 2026-11-30. */
+  .desk { display: none !important; }
+  html:not(.boot-live) body:not(.overlay) { background: #030305; }
+
   /* real interface: the start-up runs in full; a dark backdrop unless a see-through window (?overlay) is used */
   #panels-flag ~ .controls, .desk { display: none !important; }
   body:not(.overlay) { background: var(--void); }

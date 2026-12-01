@@ -36,6 +36,7 @@ from pydantic import BaseModel
 from .agent import Brain
 from .bridge import create_bridge
 from .hud_routes import build_hud_router
+from .voice import Voice
 from .canvas_routes import build_canvas_router
 from .spotify_routes import build_spotify_router
 from .oauth import OAuth, RequireBearer, build_router
@@ -226,6 +227,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
     if not settings.token or len(settings.token) < 24:
         raise RuntimeError("Set ULTRON_TOKEN to a long random string (24+ characters).")
     svc = svc or Ultron(settings, Store(settings.db_path))
+    voice = Voice(settings)
     brain = brain or Brain(svc)
     bridge = create_bridge(svc, brain)
     mcp_app = bridge.streamable_http_app(streamable_http_path="/", stateless_http=True, host="0.0.0.0")
@@ -308,6 +310,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
                 "spotify": {"keys": svc.spotify.configured, "linked": svc.spotify.connected},
                 "canvas": svc.canvas.status(),
                 "voice": bool(settings.elevenlabs_api_key),
+                "voice_error": voice.last_error,
                 # True when the data folder is a mounted volume, so memory survives redeploys
                 "memory_saved": bool(os.environ.get("RAILWAY_VOLUME_MOUNT_PATH"))
                 or os.path.ismount(str(settings.data_dir.resolve())),
@@ -449,7 +452,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
     def terms() -> str:
         return TERMS_PAGE
 
-    app.include_router(build_hud_router(brain, require_token))
+    app.include_router(build_hud_router(brain, require_token, voice))
     app.include_router(build_spotify_router(svc.spotify, settings.token, require_token))
     app.include_router(build_canvas_router(svc.canvas, require_token))
 

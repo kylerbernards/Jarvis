@@ -61,7 +61,7 @@ def build_hud_router(brain: Brain, require_token: Callable, voice: Voice | None 
 
     @router.get("/hud/api/voice", dependencies=[Depends(require_token)])
     def voice_status() -> dict:
-        return {"enabled": voice.configured}
+        return {"enabled": voice.configured, "name": svc.settings.elevenlabs_voice, "last_error": voice.last_error}
 
     @router.post("/hud/api/speak", dependencies=[Depends(require_token)])
     async def speak(text: str = Body(..., embed=True)) -> dict:

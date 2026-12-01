@@ -63,11 +63,13 @@ def test_wake_lines_and_interface_command():
     assert "--autoplay-policy=no-user-gesture-required" in cmd
 
 
-def test_quiet_laptop_mic_still_hears_claps():
+def test_quiet_mic_can_be_tuned_to_hear_soft_claps():
+    # a very quiet mic can still work if its settings are lowered on purpose
     hush = [0.0004] * 50
     soft_clap = [0.005, 0.003]
     levels = hush + soft_clap + [0.0004] * 15 + soft_clap + hush
-    assert len(run(levels)) == 1
+    assert len(run(levels, ClapDetector(sensitivity=6, min_level=0.002))) == 1
+    assert run(levels) == []  # with the approved settings soft taps are ignored
 
 
 def test_choppy_talking_does_not_trigger():

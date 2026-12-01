@@ -25,6 +25,17 @@ class VoiceError(RuntimeError):
     pass
 
 
+def _reason(r: httpx.Response) -> str:
+    """ElevenLabs' own short explanation (never includes the key)."""
+    try:
+        d = r.json().get("detail")
+        if isinstance(d, dict):
+            return str(d.get("message") or d.get("status") or "")[:200]
+        return str(d or "")[:200]
+    except ValueError:
+        return r.text[:200]
+
+
 def word_times(chars: list[str], starts: list[float]) -> list[dict]:
     """Character timings -> [{"end": char index after the word, "t": seconds the word starts}]."""
     out: list[dict] = []
@@ -42,6 +53,7 @@ class Voice:
         self._voice_id: str | None = None
         self._cache: OrderedDict[str, dict] = OrderedDict()
         self._lock = threading.Lock()
+        self.last_error = ""
 
     @property
     def configured(self) -> bool:
@@ -59,7 +71,7 @@ class Voice:
             return want
         r = self.http.get(f"{API}/voices", headers=self._headers())
         if r.status_code != 200:
-            raise VoiceError(f"ElevenLabs said {r.status_code} when listing voices")
+            raise VoiceError(f"ElevenLabs said {r.status_code} when listing voices: {_reason(r)}")
         for v in r.json().get("voices", []):
             if (v.get("name") or "").strip().lower() == want.lower():
                 self._voice_id = v["voice_id"]
@@ -67,6 +79,18 @@ class Voice:
         raise VoiceError(f'No voice named "{want}" in the ElevenLabs account')
 
     def speak(self, text: str) -> dict:
+        try:
+            out = self._speak(text)
+        except VoiceError as err:
+            self.last_error = str(err)
+            raise
+        except httpx.HTTPError as err:
+            self.last_error = f"Couldn't reach ElevenLabs ({type(err).__name__})"
+            raise VoiceError(self.last_error) from err
+        self.last_error = ""
+        return out
+
+    def _speak(self, text: str) -> dict:
         text = (text or "").strip()[:1500]
         if not text:
             raise VoiceError("Nothing to say")
@@ -84,7 +108,7 @@ class Voice:
                   "voice_settings": {"stability": 0.5, "similarity_boost": 0.8, "speed": speed}},
         )
         if r.status_code != 200:
-            raise VoiceError(f"ElevenLabs said {r.status_code}")
+            raise VoiceError(f"ElevenLabs said {r.status_code}: {_reason(r)}")
         data: dict[str, Any] = r.json()
         al = data.get("alignment") or data.get("normalized_alignment") or {}
         out = {"audio": data.get("audio_base64", ""),
