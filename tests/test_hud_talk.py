@@ -1,0 +1,27 @@
+"""The interface's talking rules (Kyler 2026-12-01). Plain checks on the page source; the full flow was run in a
+real browser (panels stay up, close by voice, move, echo ignored)."""
+
+from pathlib import Path
+
+APP = (Path(__file__).resolve().parents[1] / "ultron" / "hud" / "app.html").read_text()
+
+
+def test_ultron_ignores_its_own_voice():
+    # it looped reading "today" and "tomorrow" from the calendar because the mic heard it
+    assert "if (isEcho(t))" in APP and "noteSaid(text);" in APP
+    assert APP.count("noteSaid(text);") == 2  # both Ultron's own voice and the built-in fallback voice
+
+
+def test_new_talking_is_tried_on_the_test_copy_first():
+    assert 'const TALK2 = new URLSearchParams(location.search).has("talk2");' in APP
+    assert "return TALK2 ? answerNew(question) : answerClassic(question);" in APP
+    assert 'fetch("/chat/stream"' in APP
+
+
+def test_panels_stay_up_and_can_be_moved():
+    new = APP[APP.index("async function answerNew"):]
+    new = new[:new.index("\n}\n")]
+    assert "clearPanels(); await wait" not in new  # asking something new doesn't wipe the screen
+    assert "function closePanel(key)" in APP and "moveByVoice(question.trim())" in new
+    assert 'const MOVES_KEY = "ultron.panelMoves.v1";' in APP
+    assert "translate .55s cubic-bezier(.2,.8,.2,1)" in APP  # glides, no jumps

@@ -146,6 +146,11 @@ if (/[?&]overlay(&|$)/.test(location.search)) document.documentElement.classList
   .stack.left .pw { transform-origin: left center; } .stack.right .pw { transform-origin: right center; }
   .stack .pw.past { scale: .74; }
   .left .pw.past { translate: 0 0; } 
+  /* ?talk2: Kyler can move panels (drag, or say "move the weather to the left"); they glide there and stay */
+  .talk2 .stack .pw, .talk2 .left .pw.past { translate: var(--mx, 0px) var(--my, 0px); pointer-events: auto; cursor: grab; touch-action: none;
+    transition: scale .6s cubic-bezier(.2,.8,.2,1), translate .55s cubic-bezier(.2,.8,.2,1); }
+  .talk2 .stack .pw.dragging { cursor: grabbing; transition: scale .6s cubic-bezier(.2,.8,.2,1); z-index: 20; }
+  .talk2 .stack .pw.moved { z-index: 10; position: relative; }
   .pn::before { content: ""; position: absolute; left: 16px; top: 0; height: 2px; width: 0; background: var(--acc); box-shadow: 0 0 10px var(--acc); animation: line 0.9s .3s ease forwards; }
   .pn::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(0deg, rgba(255,255,255,.025) 0 1px, transparent 1px 3px); }
   @keyframes line { to { width: 38%; } }
@@ -1231,7 +1236,7 @@ function popPanel(key, html) {
   if (old) { old.innerHTML = html; shown = shown.filter(w => w !== old).concat(old); shown.forEach(w => w.classList.toggle("past", w !== old)); return old; }
   shown.forEach(w => w.classList.add("past")); document.querySelector(".ui").classList.add("haspanel");
   const w = document.createElement("div"); w.className = "pw"; w.dataset.topic = key; w.innerHTML = html;
-  $("pcol-" + T.side).appendChild(w); shown.push(w); return w;
+  $("pcol-" + T.side).appendChild(w); shown.push(w); if (window.__panelMoves) window.__panelMoves.attach(w); return w;
 }
 function closePanel(key) {
   const w = shown.find(x => x.dataset.topic === key); if (!w) return false;
@@ -1264,6 +1269,7 @@ function speakPiece(text, onIdx, myRun) {
   return fetchVoice(text).then((v) => playVoice(text, v, onIdx, myRun));
 }
 function playVoice(text, v, onIdx, myRun) {
+  noteSaid(text);
   {
     if (myRun !== runId) { onIdx(text.length); return Promise.resolve(); }
     if (!v || !v.audio) return speakBuiltIn(text, onIdx, myRun);
@@ -1292,6 +1298,7 @@ function playVoice(text, v, onIdx, myRun) {
 
 // the computer's built-in voice; calls onIdx(charIndex) as words go by (real word timings when the browser gives them, an estimate otherwise)
 function speakBuiltIn(text, onIdx, myRun) {
+  noteSaid(text);
   return new Promise((resolve) => {
     let done = false, started = false, fell = false, gotB = false, est = null;
     const finish = () => { if (done) return; done = true; clearInterval(est); onIdx(text.length); resolve(); };
@@ -1353,6 +1360,8 @@ async function showBig(kind, question, myRun) {
 async function onScreenAction(a, question, myRun, lit) {
   if (!a) return;
   if (a.action === "close_all") { clearPanels(); closeBig(); return; }
+  if (a.action === "move") { const w = shown.find(x => x.dataset.topic === a.panel) || shown[shown.length - 1]; if (w) panelMoves.moveTo(w, "to the " + (a.position || "")); return; }
+  if (a.action === "reset_positions") { panelMoves.reset(); return; }
   if (a.action === "close") { if (a.panel === "week") closeBig(); else if (a.panel === "brain") { if (window.__brain && window.__brain.isOpen) window.__brain.close(); } else closePanel(a.panel); return; }
   if (a.panel === "brain") { if (window.__brain && !window.__brain.isOpen) window.__brain.open(); return; }
   if (a.panel === "week") { if (!(bigOpen && bigKindOpen === "week")) { const x = await showBig("week", question, myRun); if (x) lit.push(x); } return; }
@@ -1443,6 +1452,61 @@ async function answerClassic(question) {   // the old way, until Kyler switches 
 }
 // Kyler tries the new way on the test copy first (?talk2), then it becomes the default.
 const TALK2 = new URLSearchParams(location.search).has("talk2");
+// ---- moving panels (?talk2): drag one, or say "move the weather to the left" / "move it up a bit" / "put the panels back".
+// Each panel glides to its spot and stays there, also next time it opens, until Kyler moves it again. ----
+const MOVES_KEY = "ultron.panelMoves.v1";
+const panelMoves = (() => {
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem(MOVES_KEY) || "{}") || {}; } catch {}
+  const save = () => { try { localStorage.setItem(MOVES_KEY, JSON.stringify(saved)); } catch {} };
+  const off = (w) => ({ x: parseFloat(w.style.getPropertyValue("--mx")) || 0, y: parseFloat(w.style.getPropertyValue("--my")) || 0 });
+  function set(w, x, y, keep = true) {
+    const r = w.getBoundingClientRect(), o = off(w), m = 12;
+    // keep it on screen
+    x = Math.min(Math.max(x, o.x - (r.left - m)), o.x + (innerWidth - m - r.right));
+    y = Math.min(Math.max(y, o.y - (r.top - m)), o.y + (innerHeight - m - r.bottom));
+    w.style.setProperty("--mx", x.toFixed(1) + "px"); w.style.setProperty("--my", y.toFixed(1) + "px");
+    w.classList.toggle("moved", !!(x || y));
+    if (keep) { if (x || y) saved[w.dataset.topic] = { x, y }; else delete saved[w.dataset.topic]; save(); }
+  }
+  function attach(w) {
+    if (!TALK2 || w.dataset.mv) return; w.dataset.mv = "1";
+    const p = saved[w.dataset.topic]; if (p) requestAnimationFrame(() => set(w, p.x, p.y, false));
+    let d = null;
+    w.addEventListener("pointerdown", (e) => { e.stopPropagation(); if (e.target.closest("button, a")) return;
+      d = { id: e.pointerId, sx: e.clientX, sy: e.clientY, o: off(w) }; w.classList.add("dragging"); w.setPointerCapture(e.pointerId); });
+    w.addEventListener("pointermove", (e) => { if (!d || e.pointerId !== d.id) return; set(w, d.o.x + e.clientX - d.sx, d.o.y + e.clientY - d.sy, false); });
+    const end = (e) => { if (!d || e.pointerId !== d.id) return; d = null; w.classList.remove("dragging"); const o = off(w); set(w, o.x, o.y, true); };
+    w.addEventListener("pointerup", end); w.addEventListener("pointercancel", end);
+    w.addEventListener("pointerup", (e) => e.stopPropagation());
+  }
+  // a named spot on screen ("left", "top right", "middle") or a nudge ("up", "down a bit")
+  function moveTo(w, where) {
+    const r = w.getBoundingClientRect(), o = off(w), m = 24, W = innerWidth, H = innerHeight;
+    const homeL = r.left - o.x, homeT = r.top - o.y; let L = r.left, T = r.top;
+    const has = (k) => new RegExp(`\\b${k}\\b`, "i").test(where), nudge = /\b(a (bit|little)|slightly|more)\b/i.test(where) ? 90 : 180;
+    if (/\b(back|home|where it was|original|reset)\b/i.test(where)) return set(w, 0, 0);
+    if (/\b(middle|center|centre)\b/i.test(where)) { L = (W - r.width) / 2; T = (H - r.height) / 2; }
+    const spot = /\bto the\b|\bon the\b|\bover to\b|\bin the\b|\bcorner\b|\bside\b/i.test(where) || /^(the )?(left|right|top|bottom)/i.test(where.trim());
+    if (has("left")) L = spot ? m : r.left - nudge; if (has("right")) L = spot ? W - r.width - m : r.left + nudge;
+    if (has("top") || has("up")) T = has("top") ? 70 : r.top - nudge; if (has("bottom") || has("down")) T = has("bottom") ? H - r.height - m : r.top + nudge;
+    set(w, L - homeL, T - homeT);
+  }
+  function reset() { saved = {}; save(); shown.forEach(w => set(w, 0, 0, false)); }
+  return { attach, moveTo, reset };
+})();
+if (TALK2) { document.body.classList.add("talk2"); window.__panelMoves = panelMoves; }
+const MOVE_PANEL = /^(please |ultron,? |okay,? |ok,? |can you |could you )*(move|put|drag|slide|shift|push)\b(.*?)\b(to|over|up|down|left|right|in(to)? the|back|on the)\b(.*)$/i;
+const RESET_PANELS = /\b(put|move) (the |all the |my )?panels back\b|\breset (the )?panels\b/i;
+function moveByVoice(q) {
+  if (RESET_PANELS.test(q)) { panelMoves.reset(); return true; }
+  const m = q.match(MOVE_PANEL); if (!m || !shown.length) return false;
+  const named = Object.keys(PANEL_OF).filter(k => PANEL_OF[k].test(m[3]));
+  if (m[3].trim() && !named.length && !/^(it|that|this|them|those|the panels?|everything)$/i.test(m[3].trim())) return false;   // "move my meeting to 3" is for the brain
+  const targets = named.length ? shown.filter(w => named.includes(w.dataset.topic)) : /them|those|panels|everything/i.test(m[3]) ? shown : [shown[shown.length - 1]];
+  if (!targets.length) return false;
+  targets.forEach(w => panelMoves.moveTo(w, m[4] + (m[6] || "")));
+  return true;
+}
 async function answer(question) { return TALK2 ? answerNew(question) : answerClassic(question); }
 async function answerNew(question) {
   if (muted) { if (UNMUTE.test(question)) setMuted(false); else caption("Muted. Tap the core to unmute me.", 999, question); return; }
@@ -1450,6 +1514,8 @@ async function answerNew(question) {
   if (MUTE.test(question)) { closeBig(); clearPanels(); const t = "Going quiet."; const r = ++runId; await speakPiece(t, (i) => caption(t, i, question), r); if (r === runId) setMuted(true); return; }
   if (window.__brain && await window.__brain.handle(question)) return;   // "show me my brain" and its voice controls (brain.js)
   const myRun = ++runId; try { speechSynthesis.cancel(); } catch {} stopVoice();
+  if (moveByVoice(question.trim())) { const t = "There you go."; await speakPiece(t, (i) => caption(t, i, question), myRun);
+    if (myRun === runId) { speaking = false; setState("Listening"); } return; }
   if (CLOSE_PANELS.test(question.trim()) && (shown.length || bigOpen)) {   // instant: no need to wait for the brain
     closeByVoice(question); const t = "Done."; await speakPiece(t, (i) => caption(t, i, question), myRun);
     if (myRun === runId) { speaking = false; setState("Listening"); } return;
@@ -1743,7 +1809,27 @@ function isKyler() {
   return d <= vp.thr;
 }
 const RELEARN = /\b(learn|relearn|re-?learn) my voice\b|\bvoice (id|setup) again\b/i, FORGET = /\bforget my voice\b/i;
+// Ultron must never answer its own voice (Kyler 2026-12-01: it looped reading "today" and "tomorrow" from the calendar).
+// The microphone can still catch the end of what Ultron said; if what was heard is mostly words Ultron
+// just spoke, it's an echo and is ignored.
+var saidLog = [];
+function noteSaid(text) { const now = performance.now(); saidLog.push({ t: now, words: new Set(String(text).toLowerCase().match(/[a-z0-9']+/g) || []) });
+  while (saidLog.length && now - saidLog[0].t > 30000) saidLog.shift(); }
+// echo = the words are mostly what Ultron just said AND hardly anyone but Ultron was talking while they were heard
+// (so Kyler repeating Ultron's words, like "block it off", still counts as Kyler)
+function isEcho(t) {
+  const words = String(t).toLowerCase().match(/[a-z0-9']+/g) || []; if (!words.length) return false;
+  const now = performance.now(), recent = saidLog.filter(x => now - x.t < 20000); if (!recent.length) return false;
+  const hit = words.filter(w => recent.some(x => x.words.has(w))).length;
+  if (hit / words.length < 0.6) return false;
+  if (!an) return words.length >= 3;                  // no microphone analysis: judge by the words alone
+  const from = Math.max(lastHeard, now - 9000), fs = frames.filter(f => f.t >= from && f.v);
+  const mine = fs.filter(f => f.s).length, others = fs.length - mine;
+  return mine > 0 && others < 40;                     // under ~0.4 s of anyone else's voice
+}
+window.__isEcho = isEcho;
 function heard(t) {
+  if (isEcho(t)) { lastHeard = performance.now(); hint("Heard myself, ignored"); setTimeout(() => hint(""), 1500); return; }
   if (!isKyler()) { hint("Not your voice, ignored"); setTimeout(() => hint(""), 2200); return; }
   if (RELEARN.test(t)) { enroll(); return; }
   if (FORGET.test(t)) { vp = null; try { localStorage.removeItem(VID_KEY); } catch {} const x = "Done. I'll answer anyone until you set up your voice again."; const r = ++runId; speakPiece(x, () => {}, r).then(() => { speaking = false; }); return; }

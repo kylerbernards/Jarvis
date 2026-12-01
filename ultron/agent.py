@@ -82,7 +82,8 @@ SCREEN_STYLE = """- Your screen: panels for mail, calendar, the week, weather, h
   playing and the brain view. Use the screen tool to put one up when it would help or when
   Kyler asks to see something, and to close panels when Kyler asks. Panels stay up until
   Kyler says to close them, so if Kyler asks you to keep something up, just say it's staying
-  up; never call the tool again for that. Don't describe the panels' looks.
+  up; never call the tool again for that. Kyler can also move panels; use the screen tool's move
+  when they ask in words the screen didn't catch. Don't describe the panels' looks.
 """
 
 
@@ -499,23 +500,29 @@ def screen_tool(actions: list[dict]):
     """The screen tool for one spoken reply: what it asks for is sent to Ultron's screen."""
 
     @beta_tool
-    def screen(action: str, panel: str = "") -> str:
-        """Put a panel up on Ultron's screen or take panels down. Panels stay up until Kyler asks to close them.
+    def screen(action: str, panel: str = "", position: str = "") -> str:
+        """Put a panel up on Ultron's screen, move it, or take panels down. Panels stay up until Kyler asks to close them.
 
         Args:
-            action: "show" (put a panel up), "close" (take one panel down) or "close_all" (clear the screen).
-            panel: For show and close, one of: mail, calendar, week, weather, homework, playlists, music, brain.
+            action: "show" (put a panel up), "close" (take one panel down), "close_all" (clear the screen),
+                "move" (move a panel to a spot) or "reset_positions" (put every panel back where it started).
+            panel: For show, close and move, one of: mail, calendar, week, weather, homework, playlists, music, brain.
+            position: For move: left, right, top, bottom, middle, top left, top right, bottom left or bottom right.
         """
-        action, panel = action.strip().lower(), panel.strip().lower()
-        if action not in ("show", "close", "close_all"):
-            return "Unknown action. Use show, close or close_all."
-        if action != "close_all" and panel not in PANELS:
+        action, panel, position = action.strip().lower(), panel.strip().lower(), position.strip().lower()
+        if action not in ("show", "close", "close_all", "move", "reset_positions"):
+            return "Unknown action. Use show, close, close_all, move or reset_positions."
+        if action in ("show", "close", "move") and panel not in PANELS:
             return "Unknown panel. Use one of: " + ", ".join(PANELS)
-        if any(a == {"action": action, "panel": panel} for a in actions):
+        if action == "move" and not position:
+            return "Say where: left, right, top, bottom, middle or a corner."
+        item = {"action": action, "panel": panel} | ({"position": position} if action == "move" else {})
+        if item in actions:
             return "Already done."
-        actions.append({"action": action, "panel": panel})
+        actions.append(item)
         return {"show": f"The {panel} panel is up and stays up.", "close": f"The {panel} panel is closed.",
-                "close_all": "The screen is clear."}[action]
+                "close_all": "The screen is clear.", "move": f"The {panel} panel is moving to the {position}.",
+                "reset_positions": "Every panel is back in its usual spot."}[action]
 
     return screen
 
