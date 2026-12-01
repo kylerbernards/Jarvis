@@ -614,6 +614,19 @@ def test_file_loop(trigger) -> None:
         time.sleep(0.5)
 
 
+def start_pc_control(cfg: configparser.SectionProxy) -> bool:
+    """Let Ultron open apps, change the volume, find files... on this PC (see pc_control.py)."""
+    try:
+        import pc_control
+
+        pc_control.start(cfg["server_url"], cfg["token"])
+        LOG.info("PC control on.")
+        return True
+    except Exception:  # never stop the clap launcher because of PC control
+        LOG.exception("PC control couldn't start")
+        return False
+
+
 def listen(cfg: configparser.SectionProxy) -> None:
     import sounddevice as sd  # needs a microphone; imported here so the rest can be tested anywhere
 
@@ -652,6 +665,8 @@ def listen(cfg: configparser.SectionProxy) -> None:
         threading.Thread(target=wake_phrase_loop, args=(cfg, trigger), daemon=True).start()
     if sys.platform == "win32":
         threading.Thread(target=test_file_loop, args=(trigger,), daemon=True).start()
+    if cfg.getboolean("pc_control_on", fallback=True) and sys.platform == "win32":
+        start_pc_control(cfg)
     LOG.info("Listening for a double clap. Ctrl+C to stop.")
     with sd.InputStream(channels=1, samplerate=SAMPLE_RATE, blocksize=BLOCK, dtype="float32", callback=on_audio):
         while True:

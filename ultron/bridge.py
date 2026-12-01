@@ -267,7 +267,7 @@ def create_bridge(svc: Ultron, brain: Brain) -> MCPServer:
     @mcp.tool(annotations=WRITE)
     def pc(action: str, target: str = "", value: int = 0, destination: str = "") -> str:
         """Control Kyler's Windows PC. Safe, runs right away: open_app (target = app name),
-        open_website (target = site), volume (value 0-100), louder, quieter, mute, unmute,
+        open_website (target = site), volume (value 0-100), volume_status (current level and mute), louder, quieter, mute, unmute,
         find_files (target = words), open_file / open_folder (target = path from find_files),
         lock, cancel_shutdown, status. close_app, move_file (destination = folder), delete_file (Recycle Bin),
         sleep, restart, shutdown only queue an approval. It can never run commands or scripts."""

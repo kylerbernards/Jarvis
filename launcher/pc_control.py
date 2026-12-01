@@ -33,7 +33,7 @@ from urllib.parse import quote_plus, urlsplit
 LOG = logging.getLogger("ultron-launcher")
 
 ACTIONS = {
-    "open_app", "open_website", "volume", "louder", "quieter", "mute", "unmute",
+    "open_app", "open_website", "volume", "volume_status", "louder", "quieter", "mute", "unmute",
     "find_files", "open_file", "open_folder", "lock", "cancel_shutdown",
     "close_app", "move_file", "delete_file", "sleep", "restart", "shutdown",
 }
@@ -211,9 +211,10 @@ class PC:
     def do_volume(self, value: int, **_) -> str:
         level = max(0, min(100, value))
         self.set_volume(level / 100)
-        if level > 0:
-            self.set_mute(False)
-        return f"Volume set to {level}%."
+        return f"Volume set to {level}%." + (" The PC is still muted." if self.get_mute() else "")
+
+    def do_volume_status(self, **_) -> str:
+        return f"Volume is {round(self.get_volume() * 100)}%" + (", muted." if self.get_mute() else ", not muted.")
 
     def do_louder(self, value: int, **_) -> str:
         return self.do_volume(round(self.get_volume() * 100) + (value or 10))
@@ -234,6 +235,9 @@ class PC:
 
     def set_volume(self, scalar: float) -> None:
         _endpoint_volume("set", scalar)
+
+    def get_mute(self) -> bool:
+        return _endpoint_volume("get_mute") > 0.5
 
     def set_mute(self, mute: bool) -> None:
         _endpoint_volume("mute", 1.0 if mute else 0.0)
@@ -407,6 +411,10 @@ def _endpoint_volume(op: str, value: float = 0.0) -> float:
         if op == "mute":
             call(vol, 14, wintypes.BOOL, int(value > 0.5), c_void_p, None)  # SetMute
             return value
+        if op == "get_mute":
+            muted = wintypes.BOOL()
+            call(vol, 15, POINTER(wintypes.BOOL), byref(muted))  # GetMute
+            return 1.0 if muted.value else 0.0
         level = c_float()
         call(vol, 9, POINTER(c_float), byref(level))  # GetMasterVolumeLevelScalar
         return level.value
@@ -468,9 +476,9 @@ def selftest() -> int:
     pc, ok = PC(), True
     for label, fn in (
         ("apps", lambda: f"{len(pc.list_apps())} apps found"),
-        ("volume", lambda: f"volume is {round(pc.get_volume() * 100)}%"),
+        ("volume", pc.do_volume_status),
         ("windows", lambda: f"{len(pc.windows())} open windows"),
-        ("files", lambda: pc.do_find_files("ultron").splitlines()[0]),
+        ("files", lambda: " | ".join(pc.do_find_files("ultron").splitlines()[:3])),
         ("safety", lambda: _expect_refused(pc)),
     ):
         try:

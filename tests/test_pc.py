@@ -178,6 +178,9 @@ class FakePC(PC):
     def set_mute(self, m):
         self.muted = m
 
+    def get_mute(self):
+        return self.muted
+
 
 def test_best_match_prefers_the_real_app():
     names = ["Spotify Uninstall", "Spotify", "Microsoft Word", "Visual Studio Code"]
@@ -209,8 +212,12 @@ def test_volume_and_mute(home):
     assert pc.run("quieter", {"value": 60}) == "Volume set to 0%."
     pc.run("mute", {})
     assert pc.muted
+    assert pc.run("volume", {"value": 50}) == "Volume set to 50%. The PC is still muted."
+    assert pc.muted  # setting the level never unmutes on its own
+    assert pc.run("volume_status", {}) == "Volume is 50%, muted."
     pc.run("unmute", {})
     assert not pc.muted
+    assert pc.run("volume_status", {}) == "Volume is 50%, not muted."
 
 
 def test_find_and_open_files(home):
@@ -270,3 +277,30 @@ def test_handle_reports_errors_instead_of_crashing(home):
     assert not ok and "couldn't find" in text
     ok, text = handle(pc, {"action": "lock", "args": {}})  # no Windows here: fails safely
     assert not ok
+
+
+def test_launcher_starts_pc_control_and_survives_failures(monkeypatch):
+    import ultron_launcher
+
+    started = []
+    monkeypatch.setattr(pc_control, "start", lambda url, token: started.append((url, token)))
+    cfg = {"server_url": "https://ultron.test", "token": TOKEN}
+    assert ultron_launcher.start_pc_control(cfg)
+    assert started == [("https://ultron.test", TOKEN)]
+
+    def broken(url, token):
+        raise RuntimeError("no network")
+
+    monkeypatch.setattr(pc_control, "start", broken)
+    assert ultron_launcher.start_pc_control(cfg) is False
+
+
+def test_wrong_lessons_can_be_removed():
+    svc = make_svc()
+    lesson = svc.store.add_lesson("Always check before reporting a status")
+    app = create_app(Settings(token=TOKEN), svc, Brain(svc))
+    with TestClient(app) as c:
+        assert c.post(f"/lessons/{lesson}/forget").status_code == 401
+        assert c.post(f"/lessons/{lesson}/forget", headers=AUTH).json() == {"ok": True}
+        assert c.post(f"/lessons/{lesson}/forget", headers=AUTH).json() == {"ok": False}
+    assert svc.store.lessons() == []
