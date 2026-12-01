@@ -445,3 +445,11 @@ def test_galaxy_opens_with_any_natural_wording():
     out = subprocess.run([node, "-e", probe, *yes, *no], capture_output=True, text=True, check=True).stdout
     import json
     assert json.loads(out) == [True] * len(yes) + [False] * len(no)
+
+
+def test_ctrl_g_opens_the_galaxy_silently():
+    """Kyler asked for a Ctrl+G shortcut (2026-12-01) for when he can't talk: opens quietly, again closes."""
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "ultron" / "hud" / "brain.js").read_text(encoding="utf-8")
+    block = js.split("// Ctrl+G opens")[1].split("window.__brain = {")[0]
+    assert '"g"' in block and "e.ctrlKey" in block and 'openBrain("show me my brain", true)' in block and "close(true)" in block

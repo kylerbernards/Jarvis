@@ -594,6 +594,12 @@ void main(){vec2 p=gl_FragCoord.xy-ctr;vec3 rd=normalize(cf*focal+cr*p.x+cu*p.y)
     addEventListener("load", go);
   }
 
+  // Ctrl+G opens or closes the galaxy silently (Kyler 2026-12-01: for when he can't talk)
+  addEventListener("keydown", (e) => {
+    if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || String(e.key).toLowerCase() !== "g") return;
+    e.preventDefault();
+    if (open) close(true); else openBrain("show me my brain", true);
+  });
   window.__brain = { handle, open: (q) => openBrain(q || "show me my brain"), close: () => close(true), get isOpen() { return open; },
     _match: (s) => match(s)?.label || null, _dbg: () => ({ rmax, zoom: T.zoom, vz: V.zoom, q: Qs, W, H }) };   // _match is used by tests
 })();
