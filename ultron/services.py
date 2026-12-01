@@ -8,6 +8,7 @@ rules are the same everywhere.
 
 from __future__ import annotations
 
+import time
 import logging
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
@@ -106,6 +107,7 @@ class Ultron:
 
     def bot_reports(self, limit: int = 3) -> list[dict]:
         """Newest "Grok bot report" emails in full, from Inbox and Junk (read-only; never changes mail)."""
+        self.sync_bot_trades(0)  # reading a report also files its trades
         found = []
         for folder in ("INBOX", "Junk"):
             try:
@@ -121,6 +123,31 @@ class Ultron:
             out.append({"date": full.get("date", ""), "from": full.get("from", ""),
                         "subject": full.get("subject", ""), "text": full.get("body", "")})
         return out
+
+    def sync_bot_trades(self, min_gap: float = 120.0) -> int:
+        """Save the trades from every Grok bot report email (Inbox + Junk), no AI needed. Returns how many were new."""
+        now = time.time()
+        if now - getattr(self, "_trades_synced", 0) < min_gap:
+            return 0
+        self._trades_synced = now
+        from .trades import parse_report
+        new = 0
+        for folder in ("INBOX", "Junk"):
+            try:
+                found = self.mail.search("Grok bot report", folder, 50)
+            except Exception:
+                continue
+            for m in found:
+                try:
+                    full = self.mail.read_message(m["uid"], folder)
+                    self.store.log_report(f"{folder}/{m['uid']}", full.get("date", ""), full.get("subject", ""),
+                                          full.get("body", ""))
+                    t = parse_report(full.get("subject", ""), full.get("body", ""), full.get("date", ""))
+                    if t:
+                        new += self.store.add_trades([t])
+                except Exception:
+                    continue
+        return new
 
     def log_trades(self, trades: list[dict]) -> str:
         n = self.store.add_trades(trades)

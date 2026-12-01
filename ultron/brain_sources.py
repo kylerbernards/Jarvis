@@ -272,6 +272,10 @@ GAIN = re.compile(r"(^|[\s(])\+\s?\$?\d|\bprofit|\bgain|\bwon\b|\bup\b", re.I)
 
 def _trading(svc: Any, g: dict, data: dict) -> None:
     """The trading solar system: "Trading" in the middle, a planet per Grok bot, a moon per remembered trade."""
+    try:
+        svc.sync_bot_trades()  # pick up new reports first (at most every couple of minutes)
+    except Exception:
+        log.warning("trade sync skipped", exc_info=True)
     trades = svc.store.trades(limit=150)
     if not trades:
         return
