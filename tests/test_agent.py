@@ -45,7 +45,12 @@ def test_chat_runs_tools_and_remembers_history():
     assert "Ultron" in first["system"] and any(t["name"] == "web_search" for t in first["tools"])
     tool_result = sent[1]["messages"][-1]["content"][0]
     assert tool_result["type"] == "tool_result" and "approval" in json.dumps(tool_result).lower()
-    assert [h["role"] for h in svc.store.history("sms")] == ["user", "assistant"]
+    history = svc.store.history("sms")
+    assert [h["role"] for h in history] == ["user", "assistant"]
+    # the stored reply records which tools really ran, so Ultron never later denies doing them
+    assert history[1]["content"].startswith("Queued. Reply yes to send.")
+    assert "tools actually run for this reply: request_send_email" in history[1]["content"]
+    assert "sam@example.com" in history[1]["content"]
 
 
 def test_brief_uses_model_and_falls_back():

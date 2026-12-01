@@ -190,6 +190,14 @@ class Store:
         self.audit("ultron", "lesson_learned", lesson)
         return int(cur.lastrowid)
 
+    def forget_lesson(self, lesson_id: int) -> bool:
+        rows = self._all("SELECT lesson FROM lessons WHERE id = ?", (lesson_id,))
+        if not rows:
+            return False
+        self._exec("DELETE FROM lessons WHERE id = ?", (lesson_id,))
+        self.audit("kyler", "lesson_forgotten", rows[0]["lesson"])
+        return True
+
     def lessons(self, limit: int = 60) -> list[dict]:
         return self._all("SELECT * FROM lessons ORDER BY id DESC LIMIT ?", (limit,))
 

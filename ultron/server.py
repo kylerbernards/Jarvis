@@ -11,6 +11,7 @@ Endpoints
   POST /pc/result/{id}         the PC's answer to a command                    [token]
   POST /feedback               "good" / "bad" + why, so Ultron learns          [token]
   GET  /improvements           lessons learned and improvement ideas           [token]
+  POST /lessons/{id}/forget    remove a wrong lesson                           [token]
   POST /improvements/review    run the self-review now                         [token]
   POST /sms                    Twilio webhook for texts from Kyler's phone     [Twilio signature]
   GET  /sms/consent            public page carriers read when the number is registered
@@ -405,6 +406,11 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
     @app.get("/improvements", dependencies=[Depends(require_token)])
     def improvements() -> dict:
         return {"proposed": svc.store.improvements("proposed"), "lessons": svc.store.lessons()}
+
+    @app.post("/lessons/{lesson_id}/forget", dependencies=[Depends(require_token)])
+    def forget_lesson(lesson_id: int) -> dict:
+        """Remove a wrong lesson (ids are listed by GET /improvements)."""
+        return {"ok": svc.store.forget_lesson(lesson_id)}
 
     @app.post("/improvements/review", dependencies=[Depends(require_token)])
     def review_now() -> dict:

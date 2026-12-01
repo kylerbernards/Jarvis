@@ -41,6 +41,11 @@ Rules you always follow:
 - Money is read-only. You never pay, buy or transfer anything.
 - On a phone (SMS channel) keep replies under 600 characters and use no markdown.
 
+Your past replies in the conversation end with "[Ultron's record of tools actually run
+for this reply: ...]". The system writes that line, not you: trust it. Never claim you ran a
+tool the record doesn't show, and never say you didn't run one it does show. Older replies
+without a record line prove nothing either way. Don't write record lines yourself.
+
 Always be getting better (Kyler's standing rule):
 - Follow every lesson listed below; they come from your past mistakes.
 - When Kyler corrects you, a tool fails, or you get something wrong, call
@@ -405,7 +410,7 @@ def make_tools(svc: Ultron) -> list:
         """Control Kyler's Windows PC (through the Ultron launcher running on it).
 
         Routine and safe, just do it: open_app, open_website, volume, louder, quieter, mute,
-        unmute, find_files, open_file, open_folder, lock, cancel_shutdown, status. Reply in a few words ("Opening Discord.").
+        unmute, volume_status, find_files, open_file, open_folder, lock, cancel_shutdown, status. Reply in a few words ("Opening Discord.").
         close_app, move_file, delete_file (Recycle Bin), sleep, restart and shutdown only queue an
         approval: tell Kyler what you'll do and that they can say yes. You can never run commands or
         scripts on the PC. To open a file Kyler describes, find_files first, then open_file with the
@@ -413,7 +418,8 @@ def make_tools(svc: Ultron) -> list:
 
         Args:
             action: One of: open_app (target = app name, e.g. "Discord"), open_website (target = URL or
-                site, e.g. "canvas.uoregon.edu"), volume (value 0-100), louder / quieter (value = step,
+                site, e.g. "canvas.uoregon.edu"), volume (value 0-100; doesn't unmute), volume_status (read
+                the current level and whether it's muted), louder / quieter (value = step,
                 default 10), mute, unmute, find_files (target = words in the file name), open_file
                 (target = full path), open_folder (target = folder path, or a file path to show it in
                 its folder), lock, close_app (target = app name), move_file (target = path,
@@ -432,6 +438,13 @@ def make_tools(svc: Ultron) -> list:
         record_lesson, propose_improvement, list_improvements, spotify, canvas,
         notes, message_my_phone, pc,
     ]
+
+
+RECORD_PREFIX = "\n\n[Ultron's record of tools actually run for this reply: "
+
+
+def action_record(used: list[str]) -> str:
+    return RECORD_PREFIX + ("; ".join(used) if used else "none") + "]"
 
 
 WEB_SEARCH = {"type": "web_search_20260209", "name": "web_search", "max_uses": 5}
@@ -484,9 +497,17 @@ class Brain:
             fallbacks="default",
             max_iterations=15,
         )
-        reply = self._final_text(runner.until_done()) or "Done."
+        final, used = None, []
+        for message in runner:  # each model turn; the runner runs the tools in between
+            final = message
+            for block in message.content:
+                if getattr(block, "type", "") in ("tool_use", "server_tool_use"):
+                    used.append(f"{block.name} {json.dumps(block.input, ensure_ascii=False, default=str)[:160]}")
+        reply = (self._final_text(final) if final is not None else "") or "Done."
         self.svc.store.add_message(channel, "user", text)
-        self.svc.store.add_message(channel, "assistant", reply)
+        # Keep a record of the tools that really ran: history only keeps text, and without this
+        # Ultron later "remembers" not doing things it did (and saves wrong lessons about it).
+        self.svc.store.add_message(channel, "assistant", reply + action_record(used))
         return reply
 
     def brief(self) -> str:
