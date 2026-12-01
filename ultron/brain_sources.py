@@ -96,7 +96,7 @@ def build(svc: Any, g: dict) -> dict:
     data = fetch(svc)
     for name, step in (("Canvas", _canvas), ("calendar", _calendar), ("email", _mail),
                        ("Spotify", _spotify), ("Telegram", _telegram), ("PC files", _pc_files),
-                       ("lessons", _lessons), ("weather and news", _outside)):
+                       ("lessons", _lessons), ("weather and news", _outside), ("trading", _trading)):
         try:
             step(svc, g, data)
         except Exception:
@@ -264,6 +264,37 @@ def _mail(svc: Any, g: dict, data: dict) -> None:
                                "folder": "Grok reports",
                                "text": (f"From {day}. " if day else "") + (m.get("snippet") or "")})
             g["links"].append({"source": hub, "target": rid})
+
+
+LOSS = re.compile(r"(^|[\s(])-\s?\$?\d|\bloss|\blost\b|\bdown\b", re.I)
+GAIN = re.compile(r"(^|[\s(])\+\s?\$?\d|\bprofit|\bgain|\bwon\b|\bup\b", re.I)
+
+
+def _trading(svc: Any, g: dict, data: dict) -> None:
+    """The trading solar system: "Trading" in the middle, a planet per Grok bot, a moon per remembered trade."""
+    trades = svc.store.trades(limit=150)
+    if not trades:
+        return
+    hub = "trading:"
+    g["nodes"].append({"id": hub, "label": "Trading", "kind": "folder", "folder": ""})
+    bots: dict[str, str] = {}
+    for t in trades:
+        name = t.get("bot") or "Grok bot"
+        if name not in bots:
+            bots[name] = f"trading:bot:{_squash(name)}"
+            g["nodes"].append({"id": bots[name], "label": _short(name), "kind": "folder", "folder": "Trading"})
+            g["links"].append({"source": hub, "target": bots[name]})
+        res = t.get("result", "")
+        pl = "loss" if LOSS.search(res) else "gain" if GAIN.search(res) else ""
+        label = " ".join(x for x in (t.get("side", ""), t.get("size", ""), t.get("asset", "")) if x) or "Trade"
+        text = ". ".join(x for x in (
+            f"{t.get('ts', '')}".strip(), " ".join(y for y in (t.get("side", ""), t.get("size", ""), t.get("asset", ""),
+                                                                  f"at {t['price']}" if t.get("price") else "") if y),
+            f"Result: {res}" if res else "", t.get("note", "")) if x)
+        tid = f"trading:{t['id']}"
+        g["nodes"].append({"id": tid, "label": _short(label), "kind": "trade", "folder": "Trading",
+                           "pl": pl, "text": text})
+        g["links"].append({"source": bots[name], "target": tid})
 
 
 def _spotify(svc: Any, g: dict, data: dict) -> None:

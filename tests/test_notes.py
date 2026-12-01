@@ -406,3 +406,24 @@ def test_galaxy_view_is_wired_in():
     assert "galaxy" in js.split("const OPEN =")[1].split("\n")[0] and "brain" in js.split("const OPEN =")[1].split("\n")[0]
     for needle in ("renderBH", "shootingStars", "Qs = Math.max(0.5", "window.__brain = {"):
         assert needle in js, needle
+
+
+def test_brain_graph_has_trading_system_with_profit_and_loss(tmp_path):
+    from ultron import brain_sources
+    from ultron.store import Store
+
+    class Svc:
+        store = Store()
+    Svc.store.add_trades([
+        {"ts": "2026-12-01T09:00", "bot": "Alpha", "asset": "BTC", "side": "sell", "size": "0.05", "price": "91400", "result": "+$65"},
+        {"ts": "2026-12-01T10:00", "bot": "Alpha", "asset": "ETH", "side": "sell", "size": "1", "price": "3000", "result": "-$20"}])
+    g = {"nodes": [], "links": []}
+    brain_sources._trading(Svc(), g, {})
+    by = {n["id"]: n for n in g["nodes"]}
+    assert by["trading:"]["label"] == "Trading" and by["trading:bot:alpha"]["folder"] == "Trading"
+    assert sorted(n["pl"] for n in g["nodes"] if n["kind"] == "trade") == ["gain", "loss"]
+    assert len(g["links"]) == 3
+    empty = {"nodes": [], "links": []}
+    Svc.store = Store()
+    brain_sources._trading(Svc(), empty, {})
+    assert empty["nodes"] == []
