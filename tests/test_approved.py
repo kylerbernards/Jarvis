@@ -162,9 +162,10 @@ def test_a_deliberately_tuned_config_is_left_alone(tmp_path):
 def test_solid_start_up_dial():
     # Kyler 2026-12-01: the dial was too see-through; approved the solid dial (dark face) after 3 clean PC recordings
     launcher = (ROOT / "launcher" / "ultron_launcher.py").read_text()
-    assert 'SOLID_DIAL = "?overlay&bootonly&solid"' in launcher
+    assert 'SOLID_DIAL = "?overlay&bootonly&solid&center"' in launcher
     assert "open_interface_smooth(cfg, edge, SOLID_DIAL)" in launcher
     for page in ("boot.html", "app.html"):
         html = (HUD / page).read_text()
         assert "if (SOLID_FACE) { face = new THREE.Mesh(new THREE.CircleGeometry(9.7, 120)" in html
         assert "step(.035, m), inFace)" in html  # solid only inside the face: no dark blob in the fly-in
+        assert "camera.setViewOffset(innerWidth, innerHeight, -dx, -dy" in html  # dial exactly mid-screen (Kyler 2026-12-01: it sat high and left)

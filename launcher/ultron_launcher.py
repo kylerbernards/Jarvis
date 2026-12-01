@@ -458,7 +458,7 @@ def open_interface(cfg: configparser.SectionProxy) -> None:
         test = TEST_MODE.exists()
         if test:
             TEST_MODE.unlink()
-            TEST_QUERY.append("&center&diag")  # test copy only: the centred dial being checked (Kyler 2026-12-01)
+            TEST_QUERY.append("&diag")  # test copy only: report where the dial really is
         smooth = SMOOTH_START_UP or test
         if (smooth and cfg.getboolean("see_through_start_up", fallback=True) and sys.platform == "win32"
                 and open_interface_smooth(cfg, edge, SOLID_DIAL)):
@@ -599,7 +599,7 @@ def record_brain_demo(cfg: configparser.SectionProxy, edge: str) -> None:
 
 TEST_FILE = HERE / "test_start.txt"
 # the more solid start-up dial: dark face, every line drawn (Kyler approved 2026-12-01 after 3 clean recordings)
-SOLID_DIAL = "?overlay&bootonly&solid"
+SOLID_DIAL = "?overlay&bootonly&solid&center"
 TEST_MODE = HERE / "test_mode.txt"  # with test_start.txt: Claude's recorded test of the new start-up
 
 
