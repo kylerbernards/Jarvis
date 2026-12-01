@@ -356,6 +356,26 @@ def make_tools(svc: Ultron) -> list:
 
     @beta_tool
     @logged
+    def notes(action: str, note: str = "", text: str = "", query: str = "") -> str:
+        """Kyler's Obsidian notes (the "Ultron" vault, synced to Kyler's PC and iPhone).
+
+        Use it to save notes Kyler asks for, look things up in their notes, summarize them,
+        or quiz Kyler on class notes (read the note, then ask questions one at a time).
+        Writing and appending are routine: just do it. Deleting only queues an approval.
+        Prefer short note names in folders, e.g. "School/MATH 241/Week 9". Notes are Markdown.
+
+        Args:
+            action: One of: list (note = optional folder), search (query = words), read,
+                create (new note; fails if it exists), append (add to the end; creates if
+                missing), replace (rewrite a whole note), delete (needs Kyler's approval).
+            note: Note name or path, with or without ".md". Loose names like "math notes" work for read.
+            text: Markdown text for create, append or replace.
+            query: Words to search for.
+        """
+        return svc.notes_action(action, note, text, query)
+
+    @beta_tool
+    @logged
     def message_my_phone(text: str) -> str:
         """Send Kyler a message on their phone (Ultron's Telegram chat). Kyler is the only
         person it can reach, so it needs no approval. Use it when Kyler says "text me",
@@ -378,7 +398,7 @@ def make_tools(svc: Ultron) -> list:
         list_reminders, add_reminder, complete_reminder, request_delete_reminder,
         remember, recall, get_weather, list_pending_approvals,
         record_lesson, propose_improvement, list_improvements, spotify, canvas,
-        message_my_phone,
+        notes, message_my_phone,
     ]
 
 
@@ -397,9 +417,15 @@ class Brain:
         s = self.svc.settings
         facts = self.svc.store.all_facts_text() or "(nothing saved yet)"
         lessons = self.svc.store.lessons_text() or "(none yet)"
+        try:
+            about = self.svc.notes.about_me()
+        except OSError:
+            about = ""
+        about_text = f"\nKyler's own \"About me\" note (Kyler wrote it; trust it):\n{about}\n" if about else ""
         return (
             PERSONALITY.format(city=s.city, tz=s.timezone)
             + f"\nWhat you remember about Kyler:\n{facts}\n"
+            + about_text
             + f"\nLessons you have learned (follow them):\n{lessons}\n"
             + f"\nCurrent local time: {self.svc.now():%A %Y-%m-%d %H:%M}"
         )
