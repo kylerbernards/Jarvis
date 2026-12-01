@@ -1282,6 +1282,7 @@ async function fetchVoice(text) {
   } catch { return null; }
 }
 function speakPiece(text, onIdx, myRun) {
+  text = String(text).replace(/\s*\[?\s*Ultron's record of tools actually run[^\]]*(\]|$)/gi, "").trim() || "Done.";
   setState("Thinking");
   return fetchVoice(text).then((v) => playVoice(text, v, onIdx, myRun));
 }
@@ -1718,7 +1719,9 @@ function listen() {
   if (!SR || muted || recA || micBlocked) return;
   const r = new SR(); recA = r; r.lang = "en-US"; r.continuous = true; r.interimResults = false;
   r.onresult = (e) => { const res = e.results[e.results.length - 1]; if (!res.isFinal) return;
-    const t = res[0].transcript.trim(); if (!t || speaking || muted || enrolling) return; heard(t); };
+    const t = res[0].transcript.trim(); if (!t || speaking || muted || enrolling) return;
+    if (performance.now() - lastSpeaking < 1500) return;  // short tail: the mic still hears the end of Ultron's own voice
+    heard(t); };
   r.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") { micBlocked = true; hint("Allow the microphone so I can hear you"); } };
   r.onend = () => { recA = null; if (!muted && !micBlocked) setTimeout(listen, 250); };
   try { r.start(); } catch { recA = null; }
@@ -1856,20 +1859,22 @@ const RELEARN = /\b(learn|relearn|re-?learn) my voice\b|\bvoice (id|setup) again
 // just spoke, it's an echo and is ignored.
 var saidLog = [];
 function noteSaid(text) { const now = performance.now(); saidLog.push({ t: now, words: new Set(String(text).toLowerCase().match(/[a-z0-9']+/g) || []) });
-  while (saidLog.length && now - saidLog[0].t > 30000) saidLog.shift(); }
+  while (saidLog.length && now - saidLog[0].t > 60000) saidLog.shift(); }
 // echo = the words are mostly what Ultron just said AND hardly anyone but Ultron was talking while they were heard
 // (so Kyler repeating Ultron's words, like "block it off", still counts as Kyler)
 function isEcho(t) {
   const words = String(t).toLowerCase().match(/[a-z0-9']+/g) || []; if (!words.length) return false;
-  const now = performance.now(), recent = saidLog.filter(x => now - x.t < 20000); if (!recent.length) return false;
+  const now = performance.now(), recent = saidLog.filter(x => now - x.t < 45000); if (!recent.length) return false;
   const hit = words.filter(w => recent.some(x => x.words.has(w))).length;
   if (hit / words.length < 0.6) return false;
+  if (words.length >= 5 && hit / words.length >= 0.85) return true;  // a long near-copy of what Ultron just said is always an echo
   if (!an) return words.length >= 3;                  // no microphone analysis: judge by the words alone
   const from = Math.max(lastHeard, now - 9000), fs = frames.filter(f => f.t >= from && f.v);
   const mine = fs.filter(f => f.s).length, others = fs.length - mine;
   return mine > 0 && others < 40;                     // under ~0.4 s of anyone else's voice
 }
 window.__isEcho = isEcho;
+var lastSpeaking = 0; setInterval(() => { if (speaking) lastSpeaking = performance.now(); }, 100);
 function heard(t) {
   if (isEcho(t)) { lastHeard = performance.now(); hint("Heard myself, ignored"); setTimeout(() => hint(""), 1500); return; }
   if (!isKyler()) { hint("Not your voice, ignored"); setTimeout(() => hint(""), 2200); return; }

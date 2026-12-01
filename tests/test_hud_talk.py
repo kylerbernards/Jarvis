@@ -43,3 +43,14 @@ def test_the_ai_only_opens_what_kyler_asked_for():
     assert "if (!asked) return;" in APP
     from ultron.agent import SCREEN_STYLE
     assert "never add extra panels" in SCREEN_STYLE
+
+
+def test_echo_tail_and_record_line_never_spoken():
+    assert "performance.now() - lastSpeaking < 1500" in APP  # ignore the mic briefly after Ultron stops talking
+    assert "record of tools actually run" in APP[APP.index("function speakPiece"):][:300]  # stripped before speech
+
+
+def test_strip_record():
+    from ultron.agent import strip_record
+    assert strip_record("Hi there.\n\n[Ultron's record of tools actually run for this reply: none]") == "Hi there."
+    assert strip_record("Hi. [Ultron's record of tools actually run for this reply: a {\"b\": 1") == "Hi."

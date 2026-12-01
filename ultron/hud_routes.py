@@ -27,6 +27,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import FileResponse, RedirectResponse
 
 from .agent import Brain
+from .agent import strip_record
 from .voice import Voice, VoiceError
 
 HUD_DIR = Path(__file__).parent / "hud"
@@ -69,6 +70,7 @@ def build_hud_router(brain: Brain, require_token: Callable, voice: Voice | None 
         if not voice.configured:
             raise HTTPException(status_code=404, detail="Ultron's voice isn't set up")
         try:
+            text = strip_record(text) or "Done."  # the tool-record line is never spoken
             return await asyncio.to_thread(voice.speak, text)
         except VoiceError as err:
             raise HTTPException(status_code=502, detail=str(err)) from err

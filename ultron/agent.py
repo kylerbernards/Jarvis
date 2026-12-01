@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 from typing import Any, Callable, Iterator
 
 import anthropic
@@ -531,6 +532,14 @@ def screen_tool(actions: list[dict]):
 RECORD_PREFIX = "\n\n[Ultron's record of tools actually run for this reply: "
 
 
+RECORD_ANY = re.compile(r"\s*\[?\s*Ultron's record of tools actually run[^\]]*(\]|$)", re.S | re.I)
+
+
+def strip_record(text: str) -> str:
+    """Never let the system's tool-record line be spoken or shown, even if the model copies it."""
+    return RECORD_ANY.sub("", text or "").strip()
+
+
 def action_record(used: list[str]) -> str:
     return RECORD_PREFIX + ("; ".join(used) if used else "none") + "]"
 
@@ -598,7 +607,7 @@ class Brain:
             for block in message.content:
                 if getattr(block, "type", "") in ("tool_use", "server_tool_use"):
                     used.append(f"{block.name} {json.dumps(block.input, ensure_ascii=False, default=str)[:160]}")
-        reply = (self._final_text(final) if final is not None else "") or "Done."
+        reply = strip_record(self._final_text(final) if final is not None else "") or "Done."
         self.svc.store.add_message(channel, "user", text)
         # Keep a record of the tools that really ran: history only keeps text, and without this
         # Ultron later "remembers" not doing things it did (and saves wrong lessons about it).
@@ -653,7 +662,7 @@ class Brain:
             while actions:
                 yield {"screen": actions.pop(0)}
         finally:
-            reply = "".join(said).strip() or "Done."
+            reply = strip_record("".join(said)) or "Done."
             self.svc.store.add_message(channel, "user", text)
             self.svc.store.add_message(channel, "assistant", reply + action_record(used))
 
