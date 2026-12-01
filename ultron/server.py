@@ -5,6 +5,7 @@ Endpoints
   GET  /hud                    the visual interface (see hud_routes.py)
   POST /brief                  startup brief (used by the clap launcher)      [token]
   POST /chat                   talk to Ultron                                  [token]
+  POST /chat/stream            talk by voice: the reply streams as it's written [token]
   POST /approvals/{id}/approve run a queued action                             [token]
   POST /approvals/{id}/deny    cancel a queued action                          [token]
   GET  /pc/next                next command for Kyler's PC (launcher)          [token]
@@ -29,12 +30,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hmac
+import json
 import re
 import threading
 from xml.sax.saxutils import escape
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 
 from .agent import Brain
@@ -59,6 +61,12 @@ DENY_RE = re.compile(r"^\s*(no|n|deny|cancel)\s*#?(\d{4})\s*$", re.I)
 class ChatIn(BaseModel):
     text: str
     channel: str = "app"
+
+
+class SpokenIn(BaseModel):
+    text: str
+    channel: str = "hud"
+    screen: list[str] = []
 
 
 class PcResultIn(BaseModel):
@@ -382,6 +390,21 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
     @app.post("/chat", dependencies=[Depends(require_token)])
     def chat(body: ChatIn) -> dict:
         return {"text": brain.chat(body.text, body.channel)}
+
+    @app.post("/chat/stream", dependencies=[Depends(require_token)])
+    def chat_stream(body: SpokenIn) -> StreamingResponse:
+        """Talking by voice: the reply arrives a few words at a time (one JSON object per line), so the
+        screen starts speaking the first sentence while the rest is still being written."""
+
+        def lines():
+            try:
+                for item in brain.chat_stream(body.text, body.channel, body.screen[:12]):
+                    yield json.dumps(item, ensure_ascii=False) + "\n"
+            except Exception as exc:  # the screen says something natural instead of going silent
+                svc.store.audit("ultron", "chat_stream_error", f"{type(exc).__name__}: {exc}"[:300])
+                yield json.dumps({"error": True}) + "\n"
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson", headers={"Cache-Control": "no-cache"})
 
     @app.post("/approvals/{approval_id}/approve", dependencies=[Depends(require_token)])
     def approve(approval_id: str) -> dict:
