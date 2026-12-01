@@ -387,7 +387,53 @@ class Ultron:
             self._brain_canvas(g)
         except Exception:
             log.warning("Canvas left out of the brain view", exc_info=True)
+        try:
+            self._brain_calendar(g)
+        except Exception:
+            log.warning("Calendar left out of the brain view", exc_info=True)
         return g
+
+    def _brain_calendar(self, g: dict) -> None:
+        """The last week and next month of calendar events, read live from iCloud every time the
+        brain opens (so Kyler's own edits show up). An event that names a class or a vault folder
+        ("MATH 241 midterm") also links to it."""
+        import re
+
+        events = self.calendar_events(days_back=7, days_ahead=30)
+        if not events:
+            return
+        squash = lambda s: re.sub(r"[^a-z0-9]", "", s.lower())
+        targets = [(squash(n["label"]), n["id"]) for n in g["nodes"]
+                   if (n["kind"] in ("folder", "course") or n.get("hub")) and not str(n["id"]).startswith(("mem:", "cal:"))
+                   and len(squash(n["label"])) >= 4]
+        hub = "cal:"
+        g["nodes"].append({"id": hub, "label": "Calendar", "kind": "folder", "folder": ""})
+        seen: set[str] = set()
+        for e in sorted(events, key=lambda e: str(e.get("start") or ""))[:120]:
+            eid = f"cal:{e.get('uid')}:{e.get('start')}"
+            if eid in seen:
+                continue
+            seen.add(eid)
+            try:
+                when = self._when_text(e.get("start"), e.get("end"))
+            except Exception:
+                when = str(e.get("start") or "")
+            text = when + "."
+            if e.get("location"):
+                text += f" At {e['location']}."
+            if e.get("calendar"):
+                text += f" On your {e['calendar']} calendar."
+            if e.get("made_by_ultron"):
+                text += " I added this one."
+            title = e.get("title") or "Untitled event"
+            g["nodes"].append({"id": eid, "label": title, "kind": "event", "folder": "Calendar",
+                               "text": text, "start": str(e.get("start") or "")})
+            g["links"].append({"source": hub, "target": eid})
+            t = squash(title)
+            for key, nid in targets:
+                if key in t:
+                    g["links"].append({"source": nid, "target": eid})
+                    break
 
     def _brain_canvas(self, g: dict) -> None:
         """Canvas classes and their upcoming and missing work (read-only). A class joins the vault

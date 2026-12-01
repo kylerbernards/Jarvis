@@ -117,7 +117,7 @@
     for (const n of G.nodes) {
       const hub = isHub(n), r = rad(n) * n.s * g2, a = n.a * g2;
       ctx.globalAlpha = a; ctx.shadowColor = "#ff3030"; ctx.shadowBlur = n === focus ? 28 : hub ? 16 : 8;
-      ctx.fillStyle = n === focus ? "#ffffff" : hub ? "#ff4a4a" : n.kind === "memory" ? "#ff9a7a" : n.kind === "assignment" ? (n.missing ? "#ffd0a0" : "#ffb070") : "#ff6b5a";
+      ctx.fillStyle = n === focus ? "#ffffff" : hub ? "#ff4a4a" : n.kind === "memory" ? "#ff9a7a" : n.kind === "assignment" ? (n.missing ? "#ffd0a0" : "#ffb070") : n.kind === "event" ? "#ff8fae" : "#ff6b5a";
       ctx.beginPath(); ctx.arc(n.x * g2, n.y * g2, r, 0, 6.283); ctx.fill(); ctx.shadowBlur = 0;
       if (a > 0.4 && (hub || cam.k > 0.95 || (lit && lit.has(n)) || G.nodes.length < 40)) {
         ctx.font = `${hub ? 600 : 500} ${(hub ? 13 : 11) * sk}px "Chakra Petch", "Segoe UI", sans-serif`; ctx.textAlign = "center";
@@ -156,7 +156,7 @@
     paras.forEach(p => { const isLi = p.li; let h = "";
       for (const m of p.t.matchAll(/\S+|\s+/g)) { if (/\S/.test(m[0])) { text += m[0]; words.push(text.length); h += `<span class="w">${esc(m[0])}</span>`; } else { text += " "; h += " "; } }
       text += " "; html += isLi ? `<ul><li>${h}</li></ul>` : `<p>${h}</p>`; });
-    const path = n.kind === "memory" ? "Ultron's memory" : n.kind === "course" ? "Canvas" : n.kind === "assignment" ? "Canvas / " + (n.folder || "") : n.kind === "folder" ? (n.folder ? n.folder + " / " : "") + "Folder" : (n.folder || "Notes");
+    const path = n.kind === "memory" ? "Ultron's memory" : n.kind === "course" ? "Canvas" : n.kind === "event" ? "Calendar" : n.kind === "assignment" ? "Canvas / " + (n.folder || "") : n.kind === "folder" ? (n.folder ? n.folder + " / " : "") + "Folder" : (n.folder || "Notes");
     els.panel.innerHTML = `<div class="p">${esc(path.replace(/\//g, " / "))}</div><h2>${esc(n.label)}</h2><div class="sp idle"><i></i><span>Ready</span></div><div class="tx">${html}</div>`
       + (linked.length ? `<div class="lk">${linked.map(x => `<b data-id="${esc(x.id)}">${esc(x.label)}</b>`).join("")}</div>` : "");
     els.panel.querySelectorAll(".lk b").forEach(b => b.addEventListener("click", () => { const m = G.byId.get(b.dataset.id); if (m) select(m, false); }));
@@ -177,6 +177,10 @@
   const workOf = (list) => list.filter(k => k.kind === "assignment").sort((a, b) => (b.missing - a.missing) || String(a.due || "9").localeCompare(String(b.due || "9")));
   const workParas = (work) => [{ t: `On Canvas: ${work.length} thing${work.length === 1 ? "" : "s"} to do.` },
     ...work.slice(0, 6).map(k => ({ t: `${k.label}. ${k.text || ""}`.trim(), li: true }))];
+  // calendar events linked to a class or folder, soonest first (the calendar hub itself lists them plainly)
+  const eventsOf = (n, list) => n.id === "cal:" ? [] : list.filter(k => k.kind === "event").sort((a, b) => String(a.start).localeCompare(String(b.start)));
+  const eventParas = (ev) => [{ t: `On your calendar: ${ev.length} event${ev.length === 1 ? "" : "s"}.` },
+    ...ev.slice(0, 6).map(k => ({ t: `${k.label}. ${String(k.text || "").split(". ")[0]}.`, li: true }))];
   async function notePanel(n) {
     if (n.kind === "folder") {
       const kids = [...neighbors(n)].filter(x => x !== n);
@@ -185,7 +189,8 @@
       paras.push({ t: `${n.label} has ${notes.length} note${notes.length === 1 ? "" : "s"}${subs.length ? ` and ${subs.length} folder${subs.length === 1 ? "" : "s"}` : ""}.` });
       if (notes.length) paras.push({ t: notes.slice(0, 12).map(k => k.label).join(", ") + (notes.length > 12 ? `, and ${notes.length - 12} more.` : ".") });
       const work = workOf(kids); if (work.length) paras.push(...workParas(work));
-      return showPanel(n, paras, [...subs, ...work, ...notes].slice(0, 16));
+      const ev = eventsOf(n, kids); if (ev.length) paras.push(...eventParas(ev));
+      return showPanel(n, paras, [...subs, ...work, ...ev, ...notes].slice(0, 16));
     }
     let r; if (n.kind !== "note") r = { text: n.text || n.label };
     else { try { r = await window.__hud.api("/hud/api/brain/note?path=" + encodeURIComponent(n.id)); } catch { r = { text: "" }; } }
@@ -199,6 +204,7 @@
     if (n.extra) paras.unshift({ t: n.extra });
     const linked = [...neighbors(n)].filter(x => x !== n), work = workOf(linked);
     if (work.length && n.kind !== "assignment") paras.push(...workParas(work));
+    const ev = n.kind === "event" ? [] : eventsOf(n, linked); if (ev.length) paras.push(...eventParas(ev));
     return showPanel(n, paras, linked);
   }
 

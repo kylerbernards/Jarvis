@@ -215,3 +215,18 @@ def test_brain_demo_timings_can_be_read_back(tmp_path):
         c.post("/hud/api/brain/perf", json={"frames": 1800, "median_ms": 16.7, "p95_ms": 17.1, "max_ms": 33, "janky": 0, "x": 1}, headers=h)
         run = c.get("/hud/api/brain/perf", headers=h).json()["runs"][0]
         assert run["median_ms"] == 16.7 and "x" not in run
+
+
+def test_brain_graph_shows_calendar_events_fresh_each_time(tmp_path):
+    _, svc = make(tmp_path)
+    svc.notes_action("create", "School/MATH 241/MATH 241", "Class hub.")
+    svc.calendar.events_list.append({"uid": "m1", "title": "MATH 241 midterm", "start": "2026-12-03T10:00:00-08:00",
+                                     "end": "2026-12-03T11:00:00-08:00", "location": "Room 101", "calendar": "School"})
+    g = svc.brain_graph()
+    pairs = {(l["source"], l["target"]) for l in g["links"]}
+    mid = next(n for n in g["nodes"] if n["label"] == "MATH 241 midterm")
+    assert mid["kind"] == "event" and "Thursday, December 3, 10:00 to 11:00 AM" in mid["text"] and "Room 101" in mid["text"]
+    assert ("cal:", mid["id"]) in pairs and ("School/MATH 241/MATH 241.md", mid["id"]) in pairs
+    assert "Dentist" in {n["label"] for n in g["nodes"]}
+    svc.calendar.events_list = [e for e in svc.calendar.events_list if e["title"] != "Dentist"]  # Kyler deletes it on the iPhone
+    assert "Dentist" not in {n["label"] for n in svc.brain_graph()["nodes"]}
