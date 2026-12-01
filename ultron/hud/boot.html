@@ -28,7 +28,7 @@
   .corner.tl { top: calc(14px + env(safe-area-inset-top, 0px)); left: max(16px, env(safe-area-inset-left, 0px)); }
   .corner.tr { top: calc(14px + env(safe-area-inset-top, 0px)); right: max(16px, env(safe-area-inset-right, 0px)); text-align: right; }
   .corner b { color: var(--glow); font-weight: 500; }
-  .caption { position: fixed; left: 0; right: 0; top: 69vh;   /* sits just under the (smaller) dial */
+  .caption { position: fixed; left: 0; right: 0; top: 64.5vh;   /* sits just under the (smaller) dial */
     padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
     display: grid; justify-items: center; gap: 8px; text-align: center; pointer-events: none; }
   .name { font-weight: 600; font-size: clamp(22px, 4.2vw, 40px); letter-spacing: .55em; margin-right: -.55em; color: var(--text);
@@ -650,7 +650,7 @@ let mode = "boot";
 
 // ---------- layout ----------
 const camBase = new THREE.Vector3(), lookAt = new THREE.Vector3();
-const DIVE_AFTER = 3, DIVE_SECONDS = 1.8, BOOT_SHRINK = 1.8;
+const DIVE_AFTER = 3, DIVE_SECONDS = 1.8, BOOT_SHRINK = 2.7;
 function resize() {
   const w = innerWidth, h = innerHeight, aspect = w / h;
   renderer.setSize(w, h, false); composer.setSize(w, h); bloom.setSize(w, h); bloom.radius = w < 600 ? 0.3 : 0.5;
