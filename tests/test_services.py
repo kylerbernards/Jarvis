@@ -164,3 +164,50 @@ def test_calendar_self_test_against_fake_icloud():
     svc = Ultron(Settings(), Store(), mail=FakeMail(), calendar=icloud, weather_fn=lambda: [], news_fn=lambda: [])
     assert svc.calendar_self_test() == "ok" and store == {}
     assert icloud.default_calendar_name() == "Calendar"
+
+
+def test_calendar_request_self_test():
+    """The spoken-style request check: event lands Thursday 7 PM, 1 hour, 15-min alert, then is removed."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from ultron.agent import calendar_agent_self_test
+    from ultron.icloud.calendar import ICloudCalendar, parse_components
+
+    store: dict = {}
+
+    class Obj:
+        def __init__(self, uid): self.uid = uid
+        data = property(lambda self: store[self.uid])
+        def delete(self): store.pop(self.uid)
+
+    class Cal:
+        def get_display_name(self): return "Calendar"
+        def get_supported_components(self): return ["VEVENT"]
+        def save_event(self, ics): store[parse_components(ics, "VEVENT")[0]["uid"]] = ics
+        def search(self, **kw): return [type("O", (), {"data": v})() for v in list(store.values())]
+        def event_by_uid(self, uid):
+            if uid not in store:
+                raise LookupError(uid)
+            return Obj(uid)
+
+    cal = Cal()
+
+    class Client:
+        def principal(self):
+            return type("P", (), {"calendars": lambda self: [cal]})()
+
+    svc = Ultron(Settings(), Store(), mail=FakeMail(), calendar=ICloudCalendar("u", "p", client_factory=Client),
+                 weather_fn=lambda: [], news_fn=lambda: [])
+    tz = ZoneInfo("America/Los_Angeles")
+    svc.now = lambda: datetime(2026, 12, 1, 22, 30, tzinfo=tz)
+
+    class FakeBrain:
+        client = object()
+        def __init__(self, svc, when): self.svc, self.when = svc, when
+        def chat(self, text, channel="app"):
+            assert channel == "selftest"
+            self.svc.add_event("MATH 241 study session", self.when)
+
+    assert calendar_agent_self_test(FakeBrain(svc, "2026-12-03T19:00")) == "ok" and store == {}
+    assert "wrong time" in calendar_agent_self_test(FakeBrain(svc, "2026-12-03T07:00")) and store == {}
