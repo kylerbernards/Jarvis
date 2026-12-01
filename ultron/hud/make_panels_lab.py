@@ -695,7 +695,7 @@ const TOPICS = {
   },
   reminders: {
     side: "right",
-    test: /\b(remind(er|ers)?|to-?dos?|tasks?|list|need to do)\b/i,
+    test: /^(?!.*\bplaylists?\b)[^]*?\b(remind(er|ers)?|to-?dos?|tasks?|list|need to do)\b/i,
     prep: () => data(),
     build: (d) => { if (!d || d.reminders == null) return null; const r = d.reminders;
       const due = (x) => !x.due ? "" : ymd.format(new Date(x.due)) <= ymd.format(new Date()) ? "Today" : wdFmt.format(new Date(x.due));
@@ -706,6 +706,29 @@ const TOPICS = {
       return `You've got ${plural(r.length, "reminder")}. ${andList(r.slice(0, 4).map(x => clean(x.title)))}${r.length > 4 ? `, and ${r.length - 4} more` : ""}.`; },
     cues: (d) => (d && d.reminders || []).slice(0, 4).map(x => clean(x.title)),
   },
+};
+TOPICS.music = {
+  side: "right",
+  test: /\b(what'?s (this|playing)|what (song|track) is (this|playing)|this song|now playing|who sings( this)?|what am i listening to)\b/i,
+  prep: () => npPoll(true),
+  build: () => { npFlash(); return null; },
+  say: (n) => { if (!n || !n.linked) return "Spotify isn't linked yet.";
+    if (n.error) return clean(n.error); if (!n.title) return "Nothing's playing right now.";
+    return `${n.playing ? "This is" : "Paused on"} ${clean(n.title)} by ${clean(n.artist)}.`; },
+  cues: [],
+};
+TOPICS.playlists = {
+  side: "left",
+  // only when Kyler asks to SEE them; "what playlists do I have?" is answered by voice alone (Kyler 2026-11-30)
+  test: /\b(show|see|pull up|bring up|put up|display|open)\b[^.?!]*\bplaylists?\b/i,
+  prep: () => api("/spotify/api/playlists"),
+  build: (d) => { if (!d || !d.linked || !d.playlists) return null; const p = d.playlists;
+    return panel("07", "Playlists", `${p.length} saved`, p.length ? rows(p.slice(0, 12).map(x => [x.tracks != null ? `${x.tracks} songs` : "Playlist", clean(x.name), "", ""]))
+      : `<div class="rows"><div class="rw in"><span class="k">Spotify</span><span class="t">No playlists yet</span><span class="r"></span></div></div>`); },
+  say: (d) => { if (!d || !d.linked) return "Spotify isn't linked yet."; if (!d.playlists) return clean(d.error || unavailable("playlists"));
+    const p = d.playlists; if (!p.length) return "You don't have any playlists yet.";
+    return `You've got ${plural(p.length, "playlist")}. ${andList(p.slice(0, 12).map(x => clean(x.name)))}${p.length > 12 ? `, and ${p.length - 12} more` : ""}. Say shuffle and a name to start one.`; },
+  cues: (d) => (d && d.playlists || []).slice(0, 12).map(x => clean(x.name)),
 };
 const BRIEF_KEYS = ["mail", "weather", "calendar"];
 const FALLBACK = async (q) => { const r = await api("/chat", { method: "POST", body: JSON.stringify({ text: q, channel: "hud" }) });
@@ -763,6 +786,42 @@ $("lock-form").addEventListener("submit", async (e) => { e.preventDefault(); con
   catch { $("lock-error").hidden = false; } });
 ["lock"].forEach(id => { $(id).addEventListener("pointerdown", (e) => e.stopPropagation()); $(id).addEventListener("pointerup", (e) => e.stopPropagation()); });
 if (!getKey()) showLock(); else data().catch(() => {});
+// ---- now playing (Spotify): the Orbit panel sits in the corner while music plays ----
+ORDER.push("music", "playlists");
+let NP = null, npAt = 0, npTimer = null, npHide = null;
+const mmss = (ms) => { const s = Math.max(0, Math.round((ms || 0) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+async function npPoll(force) {
+  if (!getKey()) return NP;
+  try { const r = await fetch("/spotify/api/now", { headers: { Authorization: "Bearer " + getKey() } }); if (r.ok) { NP = await r.json(); npAt = Date.now(); } }
+  catch {}
+  npDraw(); return NP;
+}
+function npDraw() {
+  const dock = $("np-dock"); if (!dock) return;
+  const n = NP, on = !!(n && n.linked && n.playing && n.title);
+  if (!on) { if (!dock.hidden && !npHide) npHide = setTimeout(() => { dock.classList.add("out"); setTimeout(() => { dock.hidden = true; dock.classList.remove("out"); dock.dataset.uri = ""; }, 380); npHide = null; }, 2500); return; }
+  clearTimeout(npHide); npHide = null;
+  if (dock.dataset.uri !== n.uri) {
+    dock.dataset.uri = n.uri;
+    const art = n.art ? `<img src="${esc(n.art)}" alt="">` : `<span>${esc((n.album || n.title || "").slice(0, 1))}</span>`;
+    dock.innerHTML = panel("06", "Now playing", n.device || "Spotify", `<div class="orb">
+      <div class="orb-dial"><svg viewBox="0 0 110 110" aria-hidden="true"><circle cx="55" cy="55" r="48" class="orb-track"/><circle cx="55" cy="55" r="48" class="orb-arc" id="np-arc"/><circle cx="55" cy="55" r="53" class="orb-tick"/></svg><div class="orb-disc">${art}</div></div>
+      <div class="orb-txt"><div class="orb-t">${esc(clean(n.title))}</div><div class="orb-a">${esc(clean(n.artist))}</div><div class="orb-m" id="np-time"></div><div class="orb-m" id="np-next"></div></div></div>`);
+    dock.hidden = false; dock.classList.remove("out");
+    if (getKey()) fetch("/spotify/api/next", { headers: { Authorization: "Bearer " + getKey() } }).then(r => r.ok ? r.json() : null).then(x => { const el = $("np-next"); if (el && x && x.next) el.textContent = "Up next · " + x.next; }).catch(() => {});
+  }
+  npTick();
+}
+function npTick() {
+  const n = NP; if (!n || !n.playing || !n.duration_ms) return;
+  const pos = Math.min(n.duration_ms, (n.progress_ms || 0) + (Date.now() - npAt));
+  const arc = $("np-arc"); if (arc) arc.style.strokeDashoffset = String(302 * (1 - pos / n.duration_ms));
+  const t = $("np-time"); if (t) t.textContent = `${mmss(pos)} / ${mmss(n.duration_ms)}${n.volume != null ? ` · Vol ${n.volume}%` : ""}`;
+}
+function npFlash() { const d = $("np-dock"); if (d && !d.hidden) { d.classList.remove("flash"); void d.offsetWidth; d.classList.add("flash"); } }
+setInterval(() => { if (!document.hidden) npPoll(); }, 5000);
+setInterval(npTick, 1000);
+npPoll();
 """
 
 LOCK_HTML = """<div class="lock" id="lock" hidden><form class="pn lock-card" id="lock-form">
@@ -783,6 +842,29 @@ APP_CSS = r"""
   .lock-card input { background: rgba(0,0,0,.5); border: 1px solid rgba(127,214,255,.3); color: #eaf6ff; font: 400 14px var(--mono); padding: 11px 12px; min-width: 0; }
   .lock-card button { font: 500 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: #eaf6ff; background: rgba(127,214,255,.12); border: 1px solid rgba(127,214,255,.45); padding: 11px; cursor: pointer; }
   .lock-card .err { color: var(--hot); }
+  /* now playing (Orbit, approved by Kyler 2026-11-30): bottom right while music plays */
+  .np-dock { position: fixed; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); width: min(360px, calc(100vw - 32px)); z-index: 6;
+    animation: pwIn .62s cubic-bezier(.2,.8,.2,1) both; --dx: 26px; transition: opacity .7s; pointer-events: none; }
+  .np-dock.out { animation: pwOut .38s ease both; }
+  .np-dock.flash .pn { border-color: var(--hot); box-shadow: inset 0 0 40px rgba(255, 122, 217, .14); }
+  .ui.bigmode ~ .np-dock { opacity: .35; }
+  .orb { display: flex; gap: 18px; align-items: center; }
+  .orb-dial { position: relative; width: 96px; height: 96px; flex: none; }
+  .orb-dial svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+  .orb-track { fill: none; stroke: rgba(255,255,255,.08); stroke-width: 3; }
+  .orb-arc { fill: none; stroke: var(--acc); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 302; stroke-dashoffset: 302; filter: drop-shadow(0 0 4px var(--acc)); transition: stroke-dashoffset 1s linear; }
+  .orb-tick { fill: none; stroke: var(--hot); stroke-width: .8; stroke-dasharray: 1 5; animation: orbPulse 1.6s ease-in-out infinite; }
+  .orb-disc { position: absolute; inset: 13px; border-radius: 50%; overflow: hidden; background: #0d1a26; border: 1px solid rgba(127, 214, 255, .25); display: grid; place-items: center;
+    font: 600 22px var(--display); color: #6f8799; animation: orbSpin 12s linear infinite; }
+  .orb-disc img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .orb-txt { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .orb-t { font: 600 19px/1.2 var(--display); color: #f2f9ff; text-shadow: 0 0 14px rgba(127,214,255,.35); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .orb-a { font: 400 12px var(--mono); color: #a9bccb; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .orb-m { font: 400 10px var(--mono); color: #8aa2b3; letter-spacing: .1em; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @keyframes orbSpin { to { transform: rotate(360deg); } }
+  @keyframes orbPulse { 0%, 100% { opacity: .35; } 50% { opacity: .9; } }
+  @media (prefers-reduced-motion: reduce) { .orb-disc, .orb-tick { animation: none; } }
+  @media (max-width: 760px) { .np-dock { width: auto; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); } .orb-dial { width: 72px; height: 72px; } .orb-disc { inset: 10px; } }
 """
 
 def region(text, a, b, new):
@@ -796,6 +878,8 @@ app_css = CSS.replace("#panels-flag ~ .caption, #panels-flag ~ .controls, #panel
 
 app = src.replace("<title>Ultron Start-up</title>", "<title>Ultron</title>")
 app = app.replace('<div class="desk"', '<div id="panels-flag" hidden></div>\n' + LOCK_HTML + '<div class="desk"', 1)
+assert '<div class="fallback" id="fallback"' in app
+app = app.replace('<div class="fallback" id="fallback"', '<div class="np-dock" id="np-dock" hidden aria-live="polite"></div>\n<div class="fallback" id="fallback"', 1)
 app = app.replace(old, "const o = window.__coreRect && window.__coreRect(); const cx = o ? o.cx : r.left + r.width / 2, cy = o ? o.cy : r.top + r.height / 2, m = o ? o.m : Math.min(r.width, r.height);")
 for a, b in [
     ("if (mode === \"interface\") { burstFrame(now, dt); requestAnimationFrame(frame); return; }",

@@ -71,6 +71,19 @@ You need these. Ultron never asks for your main Apple password.
    Fill in `launcher_config.ini` (server address and token). Run
    `.venv\Scripts\python ultron_launcher.py --calibrate` to tune sensitivity and
    `--test` to hear the brief once. It starts by itself at every login.
+8. **Spotify (needs Premium).** At developer.spotify.com/dashboard create an app with
+   redirect URI `https://<your-server>/spotify/callback` and "Web API" ticked. Put its
+   Client ID and Client secret in Railway as `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET`.
+   Then ask Ultron to "connect Spotify" and open the one-time link it gives you (or go to
+   `https://<your-server>/spotify/connect` and type the Ultron key). Ultron can then play,
+   pause, skip, change volume, play a song, artist, album or playlist, queue songs and say
+   what's playing. Spotify must be open on some device (PC or phone).
+9. **Canvas (college, read-only).** In Canvas go to Account > Settings > "+ New Access Token",
+   copy the token and put it in Railway as `CANVAS_TOKEN`. `CANVAS_URL` defaults to
+   `https://canvas.uoregon.edu`; set it for another school. Ultron can then say what's due,
+   what's missing, grades, newly graded work and announcements, and the startup brief
+   mentions work due today and tomorrow. It never submits or posts anything. UO caps tokens
+   at 30 days: set `CANVAS_TOKEN_EXPIRES` (YYYY-MM-DD) and the brief warns 5 days ahead.
 
 Without an API key the server still works: the brief is a plain summary and chat is off.
 
