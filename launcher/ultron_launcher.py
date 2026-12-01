@@ -119,13 +119,54 @@ def interface_is_open() -> bool:
         return False
 
 
+def bring_to_front(title: str = "Ultron", wait: float = 15.0) -> bool:
+    """Windows won't let a background program steal focus, so find Ultron's window and pull it forward
+    (a tap of the Alt key is the standard way to be allowed to)."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    found: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        if user32.IsWindowVisible(hwnd):
+            buf = ctypes.create_unicode_buffer(256)
+            user32.GetWindowTextW(hwnd, buf, 256)
+            if buf.value == title or buf.value.startswith(title + " "):
+                found.append(hwnd)
+                return False
+        return True
+
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        found.clear()
+        user32.EnumWindows(each, 0)
+        if found:
+            hwnd = found[0]
+            user32.keybd_event(0x12, 0, 0, 0)  # Alt down
+            user32.keybd_event(0x12, 0, 2, 0)  # Alt up
+            user32.ShowWindow(hwnd, 9 if user32.IsIconic(hwnd) else 5)  # restore if minimised, else show
+            user32.BringWindowToTop(hwnd)
+            ok = bool(user32.SetForegroundWindow(hwnd))
+            LOG.info("Brought Ultron to the front" if ok else "Could not bring Ultron to the front")
+            return ok
+        time.sleep(0.3)
+    LOG.warning("Ultron's window didn't appear")
+    return False
+
+
 def open_interface(cfg: configparser.SectionProxy) -> None:
     if interface_is_open():
-        LOG.info("Ultron is already open; not opening another window")
+        LOG.info("Ultron is already open; bringing it to the front")
+        bring_to_front(wait=2)
         return
     edge = find_edge()
     if edge:
         subprocess.Popen(interface_command(cfg, edge))
+        bring_to_front()
         return
     import webbrowser
 
