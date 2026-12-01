@@ -46,6 +46,8 @@ class Settings:
     elevenlabs_api_key: str = ""
     elevenlabs_voice: str = "Ultron British"
     elevenlabs_speed: float = 1.0
+    free_voice: bool = True  # free Microsoft British voice when ElevenLabs is out of credits
+    free_voice_name: str = "en-GB-RyanNeural"
     data_dir: Path = field(default_factory=lambda: Path("./data"))
 
     @property
@@ -100,6 +102,8 @@ def load_settings(env_file: str | os.PathLike | None = ".env") -> Settings:
         elevenlabs_api_key=e("ELEVENLABS_API_KEY", "").strip(),
         elevenlabs_voice=e("ELEVENLABS_VOICE", "").strip() or "Ultron British",
         elevenlabs_speed=float(e("ELEVENLABS_SPEED", "") or 1.0),
+        free_voice=e("FREE_VOICE", "1").strip().lower() not in ("0", "false", "no", "off"),
+        free_voice_name=e("FREE_VOICE_NAME", "").strip() or "en-GB-RyanNeural",
         # Railway tells us where an attached volume is mounted; use it so memory survives updates.
         data_dir=Path(e("RAILWAY_VOLUME_MOUNT_PATH", "") or e("ULTRON_DATA_DIR", "./data")),
     )

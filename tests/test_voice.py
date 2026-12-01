@@ -58,7 +58,7 @@ def test_not_configured():
 
 
 def test_routes():
-    settings = Settings(token=TOKEN)
+    settings = Settings(token=TOKEN, free_voice=False)
     svc = Ultron(settings, Store(), mail=FakeMail(), calendar=FakeCalendar(), weather_fn=lambda: [], news_fn=lambda: [])
     app = create_app(settings, svc, Brain(svc))
     h = {"Authorization": f"Bearer {TOKEN}"}
@@ -78,3 +78,24 @@ def test_check_reports_whether_the_voice_really_works():
         return httpx.Response(401, json={"detail": {"message": "missing the permission voices_read"}})
     bad = Voice(Settings(elevenlabs_api_key="k"), http=httpx.Client(transport=httpx.MockTransport(refuse)))
     assert bad.check() is False and "voices_read" in bad.last_error
+
+
+def test_free_voice_used_when_elevenlabs_fails(monkeypatch):
+    import ultron.voice as vm
+
+    async def fake_edge(text, name):
+        assert name == "en-GB-RyanNeural"
+        return {"audio": "bXAz", "words": [{"end": 2, "t": 0}]}
+    monkeypatch.setattr(vm, "_edge", fake_edge)
+
+    def refuse(req):
+        return httpx.Response(401, json={"detail": {"message": "quota_exceeded"}})
+    v = Voice(Settings(elevenlabs_api_key="k"), http=httpx.Client(transport=httpx.MockTransport(refuse)))
+    assert v.speak_or_free("Hi")["audio"] == "bXAz"
+    assert Voice(Settings()).speak_or_free("Hi")["audio"] == "bXAz"  # no key at all: still speaks
+    off = Voice(Settings(free_voice=False))
+    try:
+        off.speak_or_free("Hi")
+        assert False
+    except VoiceError:
+        pass

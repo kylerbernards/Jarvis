@@ -67,11 +67,11 @@ def build_hud_router(brain: Brain, require_token: Callable, voice: Voice | None 
 
     @router.post("/hud/api/speak", dependencies=[Depends(require_token)])
     async def speak(text: str = Body(..., embed=True)) -> dict:
-        if not voice.configured:
+        if not voice.configured and not svc.settings.free_voice:
             raise HTTPException(status_code=404, detail="Ultron's voice isn't set up")
         try:
             text = strip_record(text) or "Done."  # the tool-record line is never spoken
-            return await asyncio.to_thread(voice.speak, text)
+            return await asyncio.to_thread(voice.speak_or_free, text)
         except VoiceError as err:
             raise HTTPException(status_code=502, detail=str(err)) from err
     cache: dict[str, Any] = {"at": 0.0, "data": None}
