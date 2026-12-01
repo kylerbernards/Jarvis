@@ -304,6 +304,21 @@ def play_start_up_overlay(cfg: configparser.SectionProxy, on_ready=None,
     return None
 
 
+def kill_ultron_page() -> None:
+    """Stops Ultron's own Edge (the one with the UltronHUD profile), never Kyler's normal Edge.
+    A start-up that gave up left the interface running invisible: it still heard Kyler and talked (2026-12-01)."""
+    if sys.platform != "win32":
+        return
+    cmd = ("Get-CimInstance Win32_Process -Filter \"name='msedge.exe'\" | "
+           "Where-Object { $_.CommandLine -like '*UltronHUD*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-Command", cmd], timeout=20,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        LOG.info("Stopped Ultron's leftover hidden page")
+    except Exception as exc:
+        LOG.warning("Couldn't stop Ultron's leftover page: %s", exc)
+
+
 _EDGE_PIDS: dict[int, bool] = {}
 
 
@@ -409,11 +424,12 @@ def open_interface_smooth(cfg: configparser.SectionProxy, edge: str, boot_query:
     state["done"].wait(2)
     hwnd = state["hwnd"]
     if not hwnd:
-        LOG.warning("The interface window wasn't found; bringing Ultron to the front instead")
+        LOG.warning("The interface window wasn't found; stopping the hidden page and opening it normally")
         if overlay:
             overlay.kill()
-        bring_to_front()
-        return True
+        kill_ultron_page()  # otherwise it keeps listening and talking with no window
+        time.sleep(1.0)
+        return False
     user32.keybd_event(0x12, 0, 0, 0)  # Alt tap: lets us bring a window forward
     user32.keybd_event(0x12, 0, 2, 0)
     for h in faded:  # the dial is white over everything now, so make Edge solid again underneath it
@@ -767,6 +783,8 @@ def main() -> None:
         busy.set()
         start_up(cfg, busy)
         return
+    if not ultron_window_open():
+        kill_ultron_page()  # an invisible leftover Ultron page would keep listening and talking
     try:
         listen(cfg)
     except Exception:

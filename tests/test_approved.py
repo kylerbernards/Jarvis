@@ -205,3 +205,14 @@ def test_a_muted_mic_is_noticed_once_and_again_after_it_comes_back():
     assert w.update(0.05) is False  # mic is back
     assert [w.update(0.00002) for _ in range(2)] == [False, True]  # muted again: warns again
     assert ul.MicWatch().update(0.0206) is False  # normal background never warns
+
+
+def test_a_failed_start_up_never_leaves_ultron_running_invisibly():
+    """2026-12-01: when the start-up gave up, its hidden Edge page kept listening and talking with no window."""
+    src = open("launcher/ultron_launcher.py", encoding="utf-8").read()
+    smooth = src.split("def open_interface_smooth")[1].split("SERVER_WAIT")[0]
+    gone = smooth.split("if not hwnd:")[1].split("user32.keybd_event")[0]
+    assert "kill_ultron_page()" in gone and "return False" in gone and "return True" not in gone
+    helper = src.split("def kill_ultron_page")[1].split("_EDGE_PIDS")[0]
+    assert "*UltronHUD*" in helper  # only Ultron's own Edge profile, never Kyler's normal browser
+    assert "kill_ultron_page()" in src.split("def main")[1]  # and a leftover is cleaned up when the launcher starts
