@@ -72,6 +72,7 @@ def test_smooth_hand_over_from_start_up_to_interface():
     assert "fade = SKIP_BOOT ? 1.4 : 0.9" in boot
     assert 'const LIVE_WAIT = BOOT_QS.has("wait");' in boot and "document.hasFocus()" in boot
     assert "if (!revealed && !SKIP_BOOT) $(\"whiteout\")" in boot  # no dial flashing on the white
+    assert "if (p >= 1 && onlineAt === null && !SKIP_BOOT) {" in boot  # the hidden page never starts on its own
     src = (ROOT / "launcher" / "ultron_launcher.py").read_text()
     assert 'f"?live&wait&fade=1.0&at={at}"' in src  # fades in when the dial reaches white, focus or not
     assert "si.wShowWindow = 0  # SW_HIDE" in src
