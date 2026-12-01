@@ -332,6 +332,11 @@
       const perf = { frames: d.length, median_ms: pct(0.5), p95_ms: pct(0.95), max_ms: pct(1), janky: d.filter(x => x > 50).length,
                      screen: `${innerWidth}x${innerHeight}@${devicePixelRatio}`, agent: navigator.userAgent };
       console.log("[brain demo]", JSON.stringify(perf));
+      // demo only: show the timings on screen for 6 s so the screen recording carries them too
+      const tag = document.createElement("div"); tag.id = "brain-perf";
+      tag.textContent = `BRAIN DEMO  frames ${perf.frames}  median ${perf.median_ms} ms  p95 ${perf.p95_ms} ms  max ${perf.max_ms} ms  over 50 ms: ${perf.janky}`;
+      tag.style.cssText = "position:fixed;left:16px;bottom:16px;z-index:99;font:12px monospace;color:#fff;background:#000c;padding:6px 10px";
+      document.body.appendChild(tag); setTimeout(() => tag.remove(), 6000);
       try { await window.__hud.api("/hud/api/brain/perf", { method: "POST", body: JSON.stringify(perf) }); } catch {} };   // so a cloud thread can read the PC's timings
     addEventListener("load", go);
   }
