@@ -366,3 +366,31 @@ def test_pc_files_skip_installers_and_cap_busy_folders(tmp_path):
     ids = {n["id"] for n in svc.brain_graph()["nodes"]}
     assert "pc:Downloads/Projects" in ids and "pc:Downloads/Grok_Setup.exe" not in ids
     assert sum(1 for i in ids if i.startswith("pc:Downloads/")) == 30  # folders first, then capped
+
+
+def test_brain_graph_shows_what_ultron_learned(tmp_path):
+    _, svc = make(tmp_path)
+    svc.notes_action("create", "School/MATH 241/MATH 241", "Class hub.")
+    svc.store.add_lesson("Kyler wants short answers about MATH 241 homework", source="feedback")
+    g = svc.brain_graph()
+    lesson = next(n for n in g["nodes"] if n["kind"] == "lesson")
+    pairs = {(l["source"], l["target"]) for l in g["links"]}
+    assert "from your feedback" in lesson["text"] and ("ls:", lesson["id"]) in pairs
+    assert ("School/MATH 241/MATH 241.md", lesson["id"]) in pairs
+
+
+def test_brain_graph_shows_weather_and_headlines(tmp_path):
+    settings = Settings(token=TOKEN, data_dir=tmp_path)
+    svc = Ultron(settings, Store(), mail=FakeMail(), calendar=FakeCalendar(),
+                 weather_fn=lambda: [], news_fn=lambda: [{"title": "City council passes budget", "link": "x"}],
+                 week_weather_fn=lambda: [{"name": "Thursday", "temperature": 48, "unit": "F", "summary": "Rain",
+                                           "detail": "Rain likely, high near 48.", "rain_chance": 80}])
+    svc.calendar.events_list.append({"uid": "m1", "title": "Midterm", "start": "2026-12-03T10:00:00-08:00",
+                                     "end": "2026-12-03T11:00:00-08:00"})  # a Thursday
+    g = svc.brain_graph()
+    by = {n["id"]: n for n in g["nodes"]}
+    pairs = {(l["source"], l["target"]) for l in g["links"]}
+    assert by["wx:0"]["kind"] == "weather" and "Rain likely" in by["wx:0"]["text"] and ("wx:", "wx:0") in pairs
+    ev = next(n for n in g["nodes"] if n["label"] == "Midterm")
+    assert ("wx:0", ev["id"]) in pairs  # Thursday's weather links to Thursday's events
+    assert by["news:0"]["kind"] == "news" and ("news:", "news:0") in pairs

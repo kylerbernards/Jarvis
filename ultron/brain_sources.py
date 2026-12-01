@@ -76,6 +76,9 @@ def fetch(svc: Any) -> dict:
             "recent": svc.spotify.recently_played(20)})
     if svc.pc.online():
         jobs["pc"] = lambda: _cached(svc, "pc", PC_TTL, lambda: _pc_map(svc))
+    jobs["lessons"] = lambda: svc.store.lessons(40)
+    jobs["weather"] = lambda: _cached(svc, "weather", 1800, lambda: svc._week_weather_fn()[:8])
+    jobs["news"] = lambda: _cached(svc, "news", 1800, lambda: svc._news_fn())
     out: dict[str, Any] = {}
     pool = ThreadPoolExecutor(max_workers=len(jobs))
     futures = {pool.submit(fn): name for name, fn in jobs.items()}
@@ -92,7 +95,8 @@ def fetch(svc: Any) -> dict:
 def build(svc: Any, g: dict) -> dict:
     data = fetch(svc)
     for name, step in (("Canvas", _canvas), ("calendar", _calendar), ("email", _mail),
-                       ("Spotify", _spotify), ("Telegram", _telegram), ("PC files", _pc_files)):
+                       ("Spotify", _spotify), ("Telegram", _telegram), ("PC files", _pc_files),
+                       ("lessons", _lessons), ("weather and news", _outside)):
         try:
             step(svc, g, data)
         except Exception:
@@ -104,7 +108,7 @@ def _hubs(g: dict, min_len: int = 4) -> list[tuple[str, str]]:
     """(squashed label, id) of classes and folders, for linking things that mention them."""
     return [(_squash(n["label"]), n["id"]) for n in g["nodes"]
             if (n["kind"] in ("folder", "course") or n.get("hub"))
-            and not str(n["id"]).endswith(":") and not str(n["id"]).startswith(("mem:", "cal:", "mail:", "sp:", "tg:", "pc:"))
+            and not str(n["id"]).endswith(":") and not str(n["id"]).startswith(("mem:", "cal:", "mail:", "sp:", "tg:", "pc:", "ls:", "wx:", "news:"))
             and len(_squash(n["label"])) >= min_len]
 
 
@@ -382,3 +386,56 @@ def _pc_files(svc: Any, g: dict, data: dict) -> None:
                                    "text": f"A {'folder' if k.get('dir') else 'file'} in {name} / {it.get('name')}."})
                 g["links"].append({"source": iid, "target": kid_id})
                 _link_mentions(g, kid_id, k.get("name") or "", hubs, limit=1)
+
+
+def _lessons(svc: Any, g: dict, data: dict) -> None:
+    """What Ultron has learned from its own mistakes and from Kyler's feedback."""
+    rows = data.get("lessons") or []
+    if not rows:
+        return
+    hub = "ls:"
+    g["nodes"].append({"id": hub, "label": "What I've learned", "kind": "folder", "folder": ""})
+    hubs = _hubs(g)
+    for r in rows[:30]:
+        lid = f"ls:{r.get('id')}"
+        day = _day(r.get("created_at", ""))
+        how = "from your feedback" if str(r.get("source", "")).lower() in ("feedback", "user", "kyler") else "on my own"
+        g["nodes"].append({"id": lid, "label": _short(r.get("lesson") or "", 42), "kind": "lesson", "folder": "What I've learned",
+                           "text": f"{r.get('lesson', '')} (I learned this {how}" + (f", {day}" if day else "") + ".)"})
+        g["links"].append({"source": hub, "target": lid})
+        _link_mentions(g, lid, r.get("lesson") or "", hubs, limit=1)
+
+
+def _outside(svc: Any, g: dict, data: dict) -> None:
+    """The forecast for the next few days and today's headlines, cached for 30 minutes."""
+    days, news = data.get("weather") or [], data.get("news") or []
+    if days:
+        hub = "wx:"
+        g["nodes"].append({"id": hub, "label": "Weather", "kind": "folder", "folder": ""})
+        events = [n for n in g["nodes"] if n["kind"] == "event"]
+        for i, d in enumerate(days):
+            wid = f"wx:{i}"
+            t = d.get("temperature")
+            temp = f"{t}\u00b0{d.get('unit', 'F')}" if t is not None else ""
+            rain = d.get("rain_chance")
+            text = (d.get("detail") or d.get("summary") or "").strip() or f"{d.get('summary', '')}."
+            g["nodes"].append({"id": wid, "label": f"{d.get('name', 'Day')}: {temp}".strip(": ") + (f" {d.get('summary', '')}" if d.get("summary") and len(d.get("summary", "")) < 18 else ""),
+                               "kind": "weather", "folder": "Weather",
+                               "text": text + (f" {rain}% chance of rain." if rain and str(rain) not in text else "")})
+            g["links"].append({"source": hub, "target": wid})
+            name = str(d.get("name", "")).lower().replace(" night", "")
+            if name and name not in ("tonight", "overnight"):
+                for ev in events:  # a day's weather links to that day's events ("Thursday")
+                    try:
+                        if datetime.fromisoformat(str(ev.get("start"))).strftime("%A").lower() == name:
+                            g["links"].append({"source": wid, "target": ev["id"]})
+                    except ValueError:
+                        pass
+    if news:
+        hub = "news:"
+        g["nodes"].append({"id": hub, "label": "Headlines", "kind": "folder", "folder": ""})
+        for i, n in enumerate(news[:6]):
+            nid = f"news:{i}"
+            g["nodes"].append({"id": nid, "label": _short(n.get("title") or "", 42), "kind": "news", "folder": "Headlines",
+                               "text": (n.get("title") or "").strip() + "."})
+            g["links"].append({"source": hub, "target": nid})
