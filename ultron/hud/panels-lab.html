@@ -4,10 +4,13 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script>/* opened after the see-through start-up: start on the same white it ended on, before anything else paints */
-if (/[?&]live(&|$)/.test(location.search)) document.documentElement.classList.add("boot-live");</script>
+if (/[?&]live(&|$)/.test(location.search)) document.documentElement.classList.add("boot-live");
+/* see-through start-up window: nothing but the dial may ever be drawn, from the very first frame */
+if (/[?&]overlay(&|$)/.test(location.search)) document.documentElement.classList.add("see-through");</script>
 <style>
   .boot-live, .boot-live body { background: #fff !important; }
   .boot-live .whiteout { opacity: 1; }
+  html.see-through, html.see-through body { background: transparent !important; }
   /* Layout: one full-screen 3D stage, the core centred, a thin caption block below it, tiny controls in the corner. */
   :root {
     --void: #030305;
@@ -316,10 +319,12 @@ composer.addPass(bloom);
 composer.addPass(new OutputPass());
 // Bloom writes solid alpha; while starting up, make the picture only as solid as it is bright,
 // so the dial and its glow float over whatever is already on the screen.
+// In the PC's see-through window (?overlay) anything half see-through shows as a dark smudge, so there the
+// dial is either solid or not drawn at all (uHard): sharp lines, no haze.
 const seeThrough = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, uSolid: { value: 0 } },
+  uniforms: { tDiffuse: { value: null }, uSolid: { value: 0 }, uHard: { value: /[?&]overlay(&|$)/.test(location.search) ? 1 : 0 } },
   vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
-  fragmentShader: "uniform sampler2D tDiffuse; uniform float uSolid; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); float a = clamp((max(max(c.r, c.g), c.b) - .04) * 2.4, 0., 1.); gl_FragColor = vec4(min(c.rgb, vec3(1.)), mix(a, 1., uSolid)); }"
+  fragmentShader: "uniform sampler2D tDiffuse; uniform float uSolid; uniform float uHard; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); float m = max(max(c.r, c.g), c.b); float a = mix(clamp((m - .04) * 2.4, 0., 1.), clamp((m - .22) * 8., 0., 1.), uHard); gl_FragColor = vec4(min(c.rgb, vec3(1.)), mix(a, 1., uSolid)); }"
 });
 composer.addPass(seeThrough);
 
@@ -807,10 +812,21 @@ function greeting() {
 // On the PC the start-up plays in its own see-through window (?bootonly) and the interface opens after it (?live).
 const BOOT_QS = new URLSearchParams(location.search), BOOT_ONLY = BOOT_QS.has("bootonly"), SKIP_BOOT = BOOT_QS.has("live");
 const LIVE_HOLD = performance.now() / 1000 + 1.6;   // stay white while the start-up window hands over, then fade in
+const liveNum = (k, d) => { const v = parseFloat(BOOT_QS.get(k)); return v >= 0 && v <= 5 ? v : d; };
+const LIVE_AT = LIVE_HOLD - 1.6 + liveNum("hold", 1.6);   // the launcher can ask for a shorter white (?live&hold=0.4)
+// ?live&wait: the launcher opened this window hidden while the dial plays; count the hold from when it is shown
+// (it gets the keyboard focus then), so nothing starts, not even the greeting, before Kyler can see it.
+const LIVE_WAIT = BOOT_QS.has("wait");
+let shownAt = null;
+function liveStart(now) {
+  if (!LIVE_WAIT) return LIVE_AT;
+  if (shownAt === null && (document.hasFocus() || now > LIVE_HOLD + 25)) shownAt = now;
+  return shownAt === null ? Infinity : shownAt + liveNum("hold", 0.15);
+}
 if (SKIP_BOOT) $("whiteout").style.opacity = 1;
 function frame(nowMs) {
   const now = nowMs / 1000, dt = Math.min(now - last, 0.05), t = now - t0; last = now;
-  if (SKIP_BOOT && !revealed && onlineAt === null && now >= LIVE_HOLD) {
+  if (SKIP_BOOT && !revealed && onlineAt === null && now >= liveStart(now)) {
     onlineAt = now - DIVE_AFTER - DIVE_SECONDS;
     settleFrom = [...gyros, tumbleA, tumbleB].map(g => ({ x: wrap(g.rotation.x), y: wrap(g.rotation.y) }));
   }
@@ -909,7 +925,7 @@ function frame(nowMs) {
     revealed = true; goLive(); $("ui").hidden = false; document.documentElement.classList.remove("boot-live");
     mode = "interface"; renderPass.scene = burstScene; renderPass.camera = burstCam; layoutBurst();   // approved by Kyler 2026-11-30
     setTimeout(() => say(greeting() + ". All systems are online. What can I help you with, sir?"), 700);
-    const w = $("whiteout"), fade = SKIP_BOOT ? 1.4 : 0.9; w.style.transition = `opacity ${fade}s ease-out`; requestAnimationFrame(() => { w.style.opacity = 0; });
+    const w = $("whiteout"); let fade = SKIP_BOOT ? 1.4 : 0.9; if (SKIP_BOOT) fade = liveNum("fade", fade); w.style.transition = `opacity ${fade}s ease-out`; requestAnimationFrame(() => { w.style.opacity = 0; });
     setTimeout(() => { w.style.transition = ""; }, fade * 1000 + 50);
   }
 

@@ -164,12 +164,28 @@ def remember_mic(profile: str, server_url: str) -> bool:
     return True
 
 
-def interface_command(cfg: configparser.SectionProxy, edge: str, query: str = "") -> list[str]:
+def interface_command(cfg: configparser.SectionProxy, edge: str, query: str = "",
+                      fullscreen: bool = True) -> list[str]:
     """Edge in app mode, full screen, with its own profile so the voice can start without a click."""
     url = hud_url(cfg, query)
     profile = hud_profile()
-    return [edge, f"--app={url}", "--start-fullscreen", f"--user-data-dir={profile}",
+    size = ["--start-fullscreen"] if fullscreen else ["--window-position=0,0", "--window-size=%d,%d" % screen_size()]
+    return [edge, f"--app={url}", *size, f"--user-data-dir={profile}",
             "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check"]
+
+
+def screen_size() -> tuple[int, int]:
+    """The main screen in real pixels."""
+    if sys.platform != "win32":
+        return 1920, 1080
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    try:
+        user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+    except Exception:
+        pass
+    return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
 
 
 def _is_ultron_window(hwnd, title: str = "Ultron") -> bool:
@@ -261,13 +277,14 @@ def bring_to_front(title: str = "Ultron", wait: float = 15.0) -> bool:
     return False
 
 
-def play_start_up_overlay(cfg: configparser.SectionProxy) -> subprocess.Popen | None:
+def play_start_up_overlay(cfg: configparser.SectionProxy, on_ready=None,
+                          script: str = "boot_overlay.py") -> subprocess.Popen | None:
     """Plays the start-up dial in a see-through window over the desktop (boot_overlay.py).
     Returns the still-open overlay once the dial has flown in (screen white), or None if it couldn't run."""
     pythonw = Path(sys.executable).with_name("pythonw.exe")
     exe = str(pythonw if pythonw.exists() else sys.executable)
     try:
-        proc = subprocess.Popen([exe, str(HERE / "boot_overlay.py"), hud_url(cfg, "?overlay&bootonly")],
+        proc = subprocess.Popen([exe, str(HERE / script), hud_url(cfg, "?overlay&bootonly")],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception as exc:
@@ -280,6 +297,9 @@ def play_start_up_overlay(cfg: configparser.SectionProxy) -> subprocess.Popen | 
             line = line.strip()
             if line in ("READY", "BOOTED"):
                 result[line] = True
+                LOG.info("Start-up window: %s", line)
+                if line == "READY" and on_ready:
+                    threading.Thread(target=on_ready, daemon=True).start()
                 if line == "BOOTED":
                     return
             elif line:
@@ -297,7 +317,90 @@ def play_start_up_overlay(cfg: configparser.SectionProxy) -> subprocess.Popen | 
     return None
 
 
+def _edge_windows() -> set[int]:
+    """Every top-level Edge window, shown or not."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    found: set[int] = set()
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        cls = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, cls, 64)
+        if cls.value == "Chrome_WidgetWin_1":
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            h = k32.OpenProcess(0x1000, False, pid.value)
+            if h:
+                name = ctypes.create_unicode_buffer(1024)
+                size = wintypes.DWORD(1024)
+                k32.QueryFullProcessImageNameW(h, 0, name, ctypes.byref(size))
+                k32.CloseHandle(h)
+                if name.value.lower().endswith("msedge.exe"):
+                    found.add(hwnd)
+        return True
+
+    user32.EnumWindows(each, 0)
+    return found
+
+
+def open_interface_test(cfg: configparser.SectionProxy, edge: str) -> None:
+    """TEST (Claude's test copy, never Kyler's own start-up): open Edge hidden while the dial plays, so it is
+    already full screen and loaded when the dial reaches white; then just show it. No wait on white, no
+    slide into full screen, and Edge's "exit full screen" message runs out while it is hidden."""
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    state: dict = {"hwnd": None, "booted": False}
+
+    def launch() -> None:
+        before = _edge_windows()
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= 1  # STARTF_USESHOWWINDOW
+        si.wShowWindow = 0  # SW_HIDE
+        subprocess.Popen(interface_command(cfg, edge, "?live&wait&fade=1.0"), startupinfo=si)
+        t0 = time.monotonic()
+        while not state["booted"] and time.monotonic() - t0 < 20:
+            for hwnd in _edge_windows() - before:
+                if user32.IsWindowVisible(hwnd):
+                    user32.ShowWindow(hwnd, 0)
+                    LOG.info("Test: hid a new Edge window %.2f s after opening it", time.monotonic() - t0)
+                buf = ctypes.create_unicode_buffer(256)
+                user32.GetWindowTextW(hwnd, buf, 256)
+                if buf.value.startswith("Ultron") and not state["hwnd"]:
+                    state["hwnd"] = hwnd
+                    LOG.info("Test: found the hidden interface window (%s)", buf.value)
+            time.sleep(0.01)
+
+    LOG.info("Test copy of the start-up")
+    overlay = play_start_up_overlay(cfg, on_ready=launch, script="boot_overlay_test.py")
+    state["booted"] = True
+    hwnd = state["hwnd"]
+    if not hwnd:
+        LOG.warning("Test: the hidden interface window wasn't found")
+        bring_to_front()
+    else:
+        user32.keybd_event(0x12, 0, 0, 0)
+        user32.keybd_event(0x12, 0, 2, 0)
+        user32.ShowWindow(hwnd, 5)  # SW_SHOW
+        user32.BringWindowToTop(hwnd)
+        ok = bool(user32.SetForegroundWindow(hwnd))
+        LOG.info("Test: showed the interface (%s)", "in front" if ok else "could not bring it to the front")
+    if overlay:
+        time.sleep(0.3)
+        overlay.kill()
+        LOG.info("Closed the start-up window")
+
+
 def open_interface(cfg: configparser.SectionProxy) -> None:
+    if TEST_MODE.exists() and sys.platform == "win32":  # only for Claude's recorded test start-ups
+        TEST_MODE.unlink()
+        edge = find_edge()
+        if edge and not ultron_window_open():
+            open_interface_test(cfg, edge)
+            return
     if ultron_window_open():  # Edge keeps running after its window closes, so look for the window itself
         LOG.info("Ultron is already open; bringing it to the front")
         bring_to_front(wait=2)
@@ -310,22 +413,62 @@ def open_interface(cfg: configparser.SectionProxy) -> None:
         except Exception as exc:
             LOG.warning("Couldn't save the microphone permission: %s", exc)
         overlay = play_start_up_overlay(cfg) if cfg.getboolean("see_through_start_up", fallback=True) else None
+        LOG.info("Opening the interface in Edge")
         subprocess.Popen(interface_command(cfg, edge, "?live" if overlay else ""))
         bring_to_front()
         if overlay:
             time.sleep(1.0)  # the interface holds white for 1.6 s, so swap windows while both are white
             overlay.kill()
+            LOG.info("Closed the start-up window")
         return
     import webbrowser
 
     webbrowser.open(hud_url(cfg))
 
 
+def fresh():
+    """This file as it is on disk now, so updates to the start-up take effect without a restart."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("ultron_launcher_fresh", HERE / "ultron_launcher.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    return mod
+
+
+def close_ultron_windows() -> int:
+    """Closes open Ultron windows (used before a test start-up, so each test starts from scratch)."""
+    if sys.platform != "win32":
+        return 0
+    import ctypes
+    from ctypes import wintypes
+
+    found: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        if _is_ultron_window(hwnd):
+            found.append(hwnd)
+        return True
+
+    ctypes.windll.user32.EnumWindows(each, 0)
+    for hwnd in found:
+        ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+    if found:
+        time.sleep(1.5)
+    return len(found)
+
+
 def start_up(cfg: configparser.SectionProxy, busy: threading.Event) -> None:
     try:
         beep()
         if cfg.getboolean("open_interface", fallback=True):
-            open_interface(cfg)
+            try:
+                live = fresh()
+            except Exception as exc:
+                LOG.warning("Couldn't load the latest start-up code, using the running one: %s", exc)
+                live = sys.modules[__name__]
+            live.open_interface(cfg)
         if cfg.getboolean("open_claude", fallback=False):
             open_claude(cfg.get("claude_app", ""))
         if not cfg.getboolean("speak", fallback=False):
@@ -378,6 +521,28 @@ def wake_phrase_loop(cfg: configparser.SectionProxy, trigger) -> None:
         time.sleep(5)  # restart it if it ever stops
 
 
+TEST_FILE = HERE / "test_start.txt"
+TEST_MODE = HERE / "test_mode.txt"  # with test_start.txt: use Claude's test copy of the start-up
+
+
+def test_file_loop(trigger) -> None:
+    """Claude can start Ultron for a check by dropping test_start.txt into this folder; that start-up
+    is also recorded (screen_record.py) so Claude can see it frame by frame."""
+    while True:
+        try:
+            if TEST_FILE.exists():
+                TEST_FILE.unlink()
+                if close_ultron_windows():
+                    LOG.info("Closed the open Ultron window for a fresh test")
+                from screen_record import record
+
+                record(HERE / "recordings" / time.strftime("%Y%m%d-%H%M%S"), log=LOG)
+                trigger("test file")
+        except Exception as exc:
+            LOG.warning("Test start-up failed: %s", exc)
+        time.sleep(0.5)
+
+
 def listen(cfg: configparser.SectionProxy) -> None:
     import sounddevice as sd  # needs a microphone; imported here so the rest can be tested anywhere
 
@@ -414,6 +579,8 @@ def listen(cfg: configparser.SectionProxy) -> None:
 
     if cfg.getboolean("wake_phrase_on", fallback=True) and sys.platform == "win32":
         threading.Thread(target=wake_phrase_loop, args=(cfg, trigger), daemon=True).start()
+    if sys.platform == "win32":
+        threading.Thread(target=test_file_loop, args=(trigger,), daemon=True).start()
     LOG.info("Listening for a double clap. Ctrl+C to stop.")
     with sd.InputStream(channels=1, samplerate=SAMPLE_RATE, blocksize=BLOCK, dtype="float32", callback=on_audio):
         while True:
@@ -466,3 +633,6 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+if __name__ == "ultron_launcher_fresh" and TEST_MODE.exists():
+    LOG.info("Test: loaded the start-up code from disk")
