@@ -699,6 +699,7 @@ const LIVE_AT = LIVE_HOLD - 1.6 + liveNum("hold", 1.6);   // the launcher can as
 // ?live&wait: the launcher opened this window hidden while the dial plays; count the hold from when it is shown
 // (it gets the keyboard focus then), so nothing starts, not even the greeting, before Kyler can see it.
 const LIVE_WAIT = BOOT_QS.has("wait");
+const SEE_THROUGH_WINDOW = BOOT_QS.has("overlay");
 let shownAt = null;
 function liveStart(now) {
   if (!LIVE_WAIT) return LIVE_AT;
@@ -776,6 +777,7 @@ function frame(nowMs) {
   heart.scale.setScalar(1 + Math.sin(now * (onlineAt ? 2 : 7)) * 0.04 + flash * 0.25);
   light.color.copy(col); light.intensity = 25 + 25 * pulse + flash * 150;
   bloom.strength = (innerWidth < 600 ? 0.22 : 0.32) + flash * 0.8; bloom.radius = 0.12; bloom.threshold = 0.3;   // crisp: glow hugs the lines
+  if (SEE_THROUGH_WINDOW) bloom.strength = 0;   // the PC's see-through window can't show soft glow (it turns into a red haze)
 
   // caption
   const css = "#" + col.getHexString();

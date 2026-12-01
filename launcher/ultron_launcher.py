@@ -317,8 +317,11 @@ def play_start_up_overlay(cfg: configparser.SectionProxy, on_ready=None,
     return None
 
 
+_EDGE_PIDS: dict[int, bool] = {}
+
+
 def _edge_windows() -> set[int]:
-    """Every top-level Edge window, shown or not."""
+    """Every top-level Edge window, shown or not (fast enough to run every few milliseconds)."""
     import ctypes
     from ctypes import wintypes
 
@@ -332,14 +335,18 @@ def _edge_windows() -> set[int]:
         if cls.value == "Chrome_WidgetWin_1":
             pid = wintypes.DWORD()
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            h = k32.OpenProcess(0x1000, False, pid.value)
-            if h:
-                name = ctypes.create_unicode_buffer(1024)
-                size = wintypes.DWORD(1024)
-                k32.QueryFullProcessImageNameW(h, 0, name, ctypes.byref(size))
-                k32.CloseHandle(h)
-                if name.value.lower().endswith("msedge.exe"):
-                    found.add(hwnd)
+            if pid.value not in _EDGE_PIDS:
+                is_edge = False
+                h = k32.OpenProcess(0x1000, False, pid.value)
+                if h:
+                    name = ctypes.create_unicode_buffer(1024)
+                    size = wintypes.DWORD(1024)
+                    k32.QueryFullProcessImageNameW(h, 0, name, ctypes.byref(size))
+                    k32.CloseHandle(h)
+                    is_edge = name.value.lower().endswith("msedge.exe")
+                _EDGE_PIDS[pid.value] = is_edge
+            if _EDGE_PIDS[pid.value]:
+                found.add(hwnd)
         return True
 
     user32.EnumWindows(each, 0)
@@ -372,7 +379,7 @@ def open_interface_test(cfg: configparser.SectionProxy, edge: str) -> None:
                 if buf.value.startswith("Ultron") and not state["hwnd"]:
                     state["hwnd"] = hwnd
                     LOG.info("Test: found the hidden interface window (%s)", buf.value)
-            time.sleep(0.01)
+            time.sleep(0.002)
 
     LOG.info("Test copy of the start-up")
     overlay = play_start_up_overlay(cfg, on_ready=launch, script="boot_overlay_test.py")
@@ -392,6 +399,16 @@ def open_interface_test(cfg: configparser.SectionProxy, edge: str) -> None:
         time.sleep(0.3)
         overlay.kill()
         LOG.info("Closed the start-up window")
+    if hwnd:  # the interface only starts once it has the keyboard focus, so make sure it gets it
+        for _ in range(20):
+            if user32.GetForegroundWindow() == hwnd:
+                break
+            user32.keybd_event(0x12, 0, 0, 0)
+            user32.keybd_event(0x12, 0, 2, 0)
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+            time.sleep(0.05)
+        LOG.info("Test: interface has the focus: %s", user32.GetForegroundWindow() == hwnd)
 
 
 def open_interface(cfg: configparser.SectionProxy) -> None:
