@@ -10,6 +10,8 @@ token-protected endpoints below, using the same ULTRON_TOKEN as the launcher.
   GET  /hud/api/week                  the next 7 days of events + weather     [token]
   GET  /hud/api/mail/{uid}            one email in full (stays unread)       [token]
   POST /hud/api/reminders/{uid}/done  tick off a reminder                    [token]
+  GET  /hud/api/voice                 is Ultron's own voice set up?           [token]
+  POST /hud/api/speak                 Ultron's voice + word timings          [token]
 """
 
 from __future__ import annotations
@@ -21,10 +23,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import FileResponse, RedirectResponse
 
 from .agent import Brain
+from .voice import Voice, VoiceError
 
 HUD_DIR = Path(__file__).parent / "hud"
 STATE_CACHE_SECONDS = 45
@@ -51,9 +54,23 @@ def _event(e: dict) -> dict:
     return {k: e.get(k) for k in ("uid", "title", "start", "end", "all_day", "location")}
 
 
-def build_hud_router(brain: Brain, require_token: Callable) -> APIRouter:
+def build_hud_router(brain: Brain, require_token: Callable, voice: Voice | None = None) -> APIRouter:
     svc = brain.svc
     router = APIRouter()
+    voice = voice or Voice(svc.settings)
+
+    @router.get("/hud/api/voice", dependencies=[Depends(require_token)])
+    def voice_status() -> dict:
+        return {"enabled": voice.configured}
+
+    @router.post("/hud/api/speak", dependencies=[Depends(require_token)])
+    async def speak(text: str = Body(..., embed=True)) -> dict:
+        if not voice.configured:
+            raise HTTPException(status_code=404, detail="Ultron's voice isn't set up")
+        try:
+            return await asyncio.to_thread(voice.speak, text)
+        except VoiceError as err:
+            raise HTTPException(status_code=502, detail=str(err)) from err
     cache: dict[str, Any] = {"at": 0.0, "data": None}
     lock = asyncio.Lock()
 
