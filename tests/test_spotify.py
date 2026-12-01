@@ -51,6 +51,8 @@ class FakeSpotifyApi:
                 "device": {"id": "pc", "name": "KYLER-PC", "volume_percent": 40},
                 "item": {"name": "One More Time", "uri": "spotify:track:1", "duration_ms": 320000,
                          "artists": [{"name": "Daft Punk"}], "album": {"name": "Discovery", "images": [{"url": "u"}]}}})
+        if path == "/v1/me/player/queue":
+            return httpx.Response(200, json={"queue": [{"name": "Glass Harbor", "artists": [{"name": "Tide"}]}]})
         if path.startswith("/v1/me/player"):
             if not self.active and "device_id" not in q:
                 return httpx.Response(404, json={"error": {"status": 404, "message": "x", "reason": "NO_ACTIVE_DEVICE"}})
@@ -140,3 +142,5 @@ def test_connect_flow_through_server():
         assert c.get("/spotify/api/now").status_code == 401
         now = c.get("/spotify/api/now", headers={"Authorization": f"Bearer {TOKEN}"}).json()
         assert now["linked"] and now["title"] == "One More Time"
+        nxt = c.get("/spotify/api/next", headers={"Authorization": f"Bearer {TOKEN}"}).json()
+        assert nxt == {"next": "Glass Harbor by Tide"}

@@ -5,6 +5,7 @@
   POST /spotify/connect            checks the Ultron key, then goes to Spotify
   GET  /spotify/callback           Spotify sends Kyler back here; Ultron saves the sign-in
   GET  /spotify/api/now            what's playing (for the interface)              [token]
+  GET  /spotify/api/next           the next song in the queue                      [token]
 """
 
 from __future__ import annotations
@@ -87,5 +88,15 @@ autocomplete="current-password" required><button type="submit">Continue to Spoti
             return {"linked": True, **await asyncio.to_thread(spotify.now_playing)}
         except SpotifyError as exc:
             return {"linked": True, "playing": False, "error": str(exc)}
+
+    @router.get("/spotify/api/next", dependencies=[Depends(require_token)])
+    async def up_next() -> dict:
+        if not spotify.connected:
+            return {"next": ""}
+        try:
+            q = await asyncio.to_thread(spotify.up_next)
+        except SpotifyError:
+            q = []
+        return {"next": q[0] if q else ""}
 
     return router
