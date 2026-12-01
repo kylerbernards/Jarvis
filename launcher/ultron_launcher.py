@@ -358,11 +358,35 @@ def open_interface_test(cfg: configparser.SectionProxy, edge: str) -> None:
     already full screen and loaded when the dial reaches white; then just show it. No wait on white, no
     slide into full screen, and Edge's "exit full screen" message runs out while it is hidden."""
     import ctypes
+    from ctypes import wintypes
 
     user32 = ctypes.windll.user32
-    state: dict = {"hwnd": None, "booted": False}
+    state: dict = {"hwnd": None, "booted": False, "done": threading.Event()}
+
+    def title(hwnd) -> str:
+        buf = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(hwnd, buf, 256)
+        return buf.value
+
+    def describe(when: str) -> None:
+        r = wintypes.RECT()
+        rows = []
+        for hwnd in _edge_windows():
+            if user32.IsWindowVisible(hwnd) or title(hwnd).startswith("Ultron"):
+                user32.GetWindowRect(hwnd, ctypes.byref(r))
+                rows.append(f"{hwnd} '{title(hwnd)[:30]}' vis={bool(user32.IsWindowVisible(hwnd))} "
+                            f"{r.left},{r.top},{r.right},{r.bottom}")
+        fg = user32.GetForegroundWindow()
+        LOG.info("Test windows %s: front=%s '%s' | %s", when, fg, title(fg)[:30], " ; ".join(rows))
+
+    for hwnd in _edge_windows():  # a hidden interface left over from an earlier test
+        if title(hwnd).startswith("Ultron"):
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)
+            LOG.info("Test: closed a leftover interface window")
+            time.sleep(1.0)
 
     def launch() -> None:
+      try:
         before = _edge_windows()
         si = subprocess.STARTUPINFO()
         si.dwFlags |= 1  # STARTF_USESHOWWINDOW
@@ -380,10 +404,14 @@ def open_interface_test(cfg: configparser.SectionProxy, edge: str) -> None:
                     state["hwnd"] = hwnd
                     LOG.info("Test: found the hidden interface window (%s)", buf.value)
             time.sleep(0.002)
+      finally:
+        state["done"].set()
 
     LOG.info("Test copy of the start-up")
     overlay = play_start_up_overlay(cfg, on_ready=launch, script="boot_overlay_test.py")
     state["booted"] = True
+    state["done"].wait(2)  # stop hiding Edge's windows before showing the interface
+    describe("at the end of the dial")
     hwnd = state["hwnd"]
     if not hwnd:
         LOG.warning("Test: the hidden interface window wasn't found")
@@ -409,6 +437,8 @@ def open_interface_test(cfg: configparser.SectionProxy, edge: str) -> None:
             user32.SetForegroundWindow(hwnd)
             time.sleep(0.05)
         LOG.info("Test: interface has the focus: %s", user32.GetForegroundWindow() == hwnd)
+    time.sleep(1.0)
+    describe("1 s later")
 
 
 def open_interface(cfg: configparser.SectionProxy) -> None:

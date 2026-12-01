@@ -796,7 +796,7 @@ function frame(nowMs) {
     camera.lookAt(lookAt);
     core.rotation.set(0, 0, 0);
     bloom.strength += d * 2.5;
-    if (!revealed) $("whiteout").style.opacity = Math.max(0, (dive - 0.55) / 0.45).toFixed(3);
+    if (!revealed && !SKIP_BOOT) $("whiteout").style.opacity = Math.max(0, (dive - 0.55) / 0.45).toFixed(3);   // ?live: stay white until revealed
   } else if (camera.position.distanceToSquared(camBase) > 1e-6) {
     camera.position.copy(camBase); camera.lookAt(0, camBase.y, 0);
   }
