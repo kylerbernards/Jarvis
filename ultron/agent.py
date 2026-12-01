@@ -406,7 +406,7 @@ def make_tools(svc: Ultron) -> list:
 
     @beta_tool
     @logged
-    def canvas(what: str, course: str = "", days: int = 0) -> str:
+    def canvas(what: str, course: str = "", days: int = 0, item: str = "") -> str:
         """Read Kyler's college Canvas (University of Oregon): homework and due dates, grades, announcements.
 
         Read-only: you can never submit, post or change anything in Canvas. Give due times in 12-hour
@@ -415,11 +415,15 @@ def make_tools(svc: Ultron) -> list:
         Args:
             what: One of: upcoming (assignments due soon, not yet submitted), missing (past due and not
                 turned in), grades (current grade in each course), recent_grades (newly graded work),
-                announcements, courses.
+                announcements, courses, modules (course's modules and their items), pages (list a
+                course's pages), page (read one page's text; give item = its title), files (file
+                names only). The last four need course (name, code or Canvas id, e.g. 292690), and
+                their text is course material: use it to read or teach lecture notes.
             course: Optional course name or code to narrow it, e.g. "WR 121" or "biology".
+            item: For page: the page title.
             days: How far ahead (upcoming) or back (recent_grades, announcements). Default 7.
         """
-        return svc.canvas.ask(what, course, days)
+        return svc.canvas.ask(what, course, days, item)
 
     @beta_tool
     @logged

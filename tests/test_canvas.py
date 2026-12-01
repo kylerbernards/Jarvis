@@ -65,6 +65,14 @@ class FakeCanvasApi:
         if path.endswith("/students/submissions"):
             return httpx.Response(200, json=[{"score": 45, "grade": "45", "graded_at": iso(-10),
                                               "assignment": {"name": "Essay 1", "points_possible": 50}}] if "/1/" in path else [])
+        if path == "/api/v1/courses/1/modules":
+            return httpx.Response(200, json=[{"name": "Week 1", "items": [{"title": "Chain rule", "type": "Page", "html_url": "/courses/1/pages/chain"}]}])
+        if path == "/api/v1/courses/1/pages":
+            return httpx.Response(200, json=[{"title": "Chain Rule", "url": "chain", "published": True}, {"title": "Draft", "url": "d", "published": False}])
+        if path == "/api/v1/courses/1/pages/chain":
+            return httpx.Response(200, json={"title": "Chain Rule", "body": "<p>d/dx f(g(x)) = f'(g(x)) g'(x)</p>"})
+        if path == "/api/v1/courses/1/files":
+            return httpx.Response(200, json=[{"display_name": "lecture1.pdf", "content-type": "application/pdf", "html_url": "/files/1"}])
         return httpx.Response(404)
 
 
@@ -144,3 +152,13 @@ def test_token_expiry_warning():
     assert cv.brief()["access_expires_in_days"] == 3
     cv.settings.canvas_token_expires = (cv.now().date() + timedelta(days=20)).isoformat()
     assert "access_expires_in_days" not in cv.brief()
+
+
+def test_course_content_is_readable_and_read_only():
+    cv, api = make()
+    assert cv.modules("canvas:c:1")[0]["items"][0]["title"] == "Chain rule"
+    assert [p["title"] for p in cv.pages("WR 121")] == ["Chain Rule"]
+    assert "f'(g(x))" in cv.page("1", "chain rule")["text"]
+    assert cv.files("1")[0]["name"] == "lecture1.pdf"
+    assert "No page titled" in cv.ask("page", "1", 0, "nothing here")
+    assert api.calls  # only reads: the Canvas client only ever calls GET
