@@ -7,6 +7,10 @@ computer's built-in voice, so Ultron is never left mute.
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import asyncio
+import base64
 import re
 import threading
 from collections import OrderedDict
@@ -105,6 +109,31 @@ class Voice:
         self.ok = True
         return out
 
+    def speak_or_free(self, text: str) -> dict:
+        """ElevenLabs first; if it fails or isn't set up, the free Microsoft British voice."""
+        try:
+            return self.speak(text)
+        except VoiceError as err:
+            if not self.settings.free_voice or str(err) == "Nothing to say":
+                raise
+            try:
+                return self.free(text)
+            except Exception as e2:
+                raise VoiceError(f"{err}; free voice failed ({type(e2).__name__})") from err
+
+    def free(self, text: str) -> dict:
+        text = (text or "").strip()[:1500]
+        with self._lock:
+            hit = self._cache.get("free:" + text)
+        if hit:
+            return hit
+        out = asyncio.run(_edge(text, self.settings.free_voice_name))
+        with self._lock:
+            self._cache["free:" + text] = out
+            while len(self._cache) > 40:
+                self._cache.popitem(last=False)
+        return out
+
     def _speak(self, text: str) -> dict:
         text = (text or "").strip()[:1500]
         if not text:
@@ -133,3 +162,23 @@ class Voice:
             while len(self._cache) > 40:
                 self._cache.popitem(last=False)
         return out
+
+
+async def _edge(text: str, name: str) -> dict:
+    """Microsoft's free neural voice (same ones as Edge Read Aloud): mp3 plus word timings."""
+    import edge_tts
+
+    audio = bytearray()
+    words: list[dict] = []
+    pos = 0
+    async for ch in edge_tts.Communicate(text, name, boundary="WordBoundary").stream():
+        if ch["type"] == "audio":
+            audio += ch["data"]
+        elif ch["type"] == "WordBoundary":
+            i = text.find(ch["text"], pos)
+            if i >= 0:
+                pos = i + len(ch["text"])
+                words.append({"end": pos, "t": round(ch["offset"] / 1e7, 3)})
+    if not audio:
+        raise VoiceError("Free voice returned no audio")
+    return {"audio": base64.b64encode(bytes(audio)).decode(), "words": words}
