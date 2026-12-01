@@ -11,10 +11,15 @@ from collections import deque
 from dataclasses import dataclass, field
 
 
+# Tuned with Kyler on 2026-11-30 so talking, typing and music don't start Ultron (only a real
+# double clap). Kyler approved these; tests/test_approved.py stops them being changed by accident.
+APPROVED_SENSITIVITY = 12.0
+APPROVED_MIN_LEVEL = 0.06
+
 @dataclass
 class ClapDetector:
-    sensitivity: float = 6.0      # spike must be this many times the background level
-    min_level: float = 0.002      # and at least this loud (0..1 full scale); laptop mic arrays are quiet
+    sensitivity: float = APPROVED_SENSITIVITY  # spike must be this many times the background level
+    min_level: float = APPROVED_MIN_LEVEL      # and at least this loud (0..1 full scale)
     max_clap_len: float = 0.2     # a clap is over within this many seconds
     quiet_before: float = 0.35    # the first clap must follow this much quiet (talking rarely does)
     max_mismatch: float = 8.0     # the two claps must be within this loudness ratio of each other
