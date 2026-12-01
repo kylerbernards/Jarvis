@@ -368,7 +368,7 @@
     const ready = () => window.__hud && document.getElementById("ui") && !document.getElementById("ui").hidden;
     const go = async () => { if (!ready()) return setTimeout(go, 300); await wait(2500);
       // uses whatever is really in the vault: the busiest hub, then one of its notes
-      const steps = [["show me my brain", 4500], [() => { const h = G && [...G.nodes].filter(isHub).sort((a, b) => b.deg - a.deg)[0]; return h ? "show me " + h.label : "zoom in"; }, 7000],
+      const steps = [["show me my brain", 4500], [() => { const h = G && [...G.nodes].filter(n => isHub(n) && !/^(pc:|mem:|canvas:$|cal:$|mail:$|sp:$|tg:$|grok:$)/.test(n.id)).sort((a, b) => b.deg - a.deg)[0]; return h ? "show me " + h.label : "zoom in"; }, 7000],
         [() => { const h = focus, k = h && [...neighbors(h)].find(x => x !== h && x.kind === "note"); return k ? "read me " + k.label : "zoom out"; }, 9000],
         ["show me everything", 3500], ["close it", 2500]];
       for (const [q, ms] of steps) { handle(typeof q === "function" ? q() : q); await wait(ms); }

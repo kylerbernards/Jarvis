@@ -346,3 +346,23 @@ def test_brain_graph_maps_pc_files_by_name_only(tmp_path):
     _, svc2 = make(tmp_path / "b")
     svc2.pc = OfflinePc()
     assert not any(n["id"].startswith("pc:") for n in svc2.brain_graph()["nodes"])
+
+
+def test_pc_files_skip_installers_and_cap_busy_folders(tmp_path):
+    import json as _json
+
+    _, svc = make(tmp_path)
+    items = [{"name": f"file{i}.pdf", "dir": False} for i in range(60)] + [
+        {"name": "Grok_Setup.exe", "dir": False}, {"name": "Projects", "dir": True}]
+
+    class StubPc:
+        def online(self):
+            return True
+
+        def run(self, action, args, wait=15):
+            return _json.dumps({"folders": [{"name": "Downloads", "items": items}], "count": 62, "capped": False})
+
+    svc.pc = StubPc()
+    ids = {n["id"] for n in svc.brain_graph()["nodes"]}
+    assert "pc:Downloads/Projects" in ids and "pc:Downloads/Grok_Setup.exe" not in ids
+    assert sum(1 for i in ids if i.startswith("pc:Downloads/")) == 30  # folders first, then capped
