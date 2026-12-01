@@ -364,14 +364,16 @@
 
   if (DEMO) {   // wait for the interface, then: open, MATH 241, chain rule, everything, close (about 30 s)
     const frames = []; window.__brainFrames = frames;
-    (function tick(t) { frames.push(t); if (frames.length < 4000) requestAnimationFrame(tick); })(performance.now());
     const ready = () => window.__hud && document.getElementById("ui") && !document.getElementById("ui").hidden;
     const go = async () => { if (!ready()) return setTimeout(go, 300); await wait(2500);
+      // time only the brain's own frames, not the page's start-up (which can stall once while 3D warms up)
+      (function tick(t) { frames.push(t); if (frames.length < 4000 && !frames.done) requestAnimationFrame(tick); })(performance.now());
       // uses whatever is really in the vault: the busiest hub, then one of its notes
       const steps = [["show me my brain", 4500], [() => { const h = G && [...G.nodes].filter(n => isHub(n) && !/^(pc:|mem:|canvas:$|cal:$|mail:$|sp:$|tg:$|grok:$)/.test(n.id)).sort((a, b) => b.deg - a.deg)[0]; return h ? "show me " + h.label : "zoom in"; }, 7000],
         [() => { const h = focus, k = h && [...neighbors(h)].find(x => x !== h && x.kind === "note"); return k ? "read me " + k.label : "zoom out"; }, 9000],
         ["show me everything", 3500], ["close it", 2500]];
       for (const [q, ms] of steps) { handle(typeof q === "function" ? q() : q); await wait(ms); }
+      frames.done = true;
       const d = frames.slice(1).map((t, i) => t - frames[i]).sort((a, b) => a - b);
       const pct = (q) => +(d[Math.min(d.length - 1, Math.floor(d.length * q))] || 0).toFixed(1);
       const perf = { frames: d.length, median_ms: pct(0.5), p95_ms: pct(0.95), max_ms: pct(1), janky: d.filter(x => x > 50).length,
