@@ -312,12 +312,34 @@ def make_tools(svc: Ultron) -> list:
         """Improvement ideas waiting for Kyler's review."""
         return _json(svc.store.improvements("proposed"))
 
+    @beta_tool
+    @logged
+    def spotify(action: str, query: str = "", kind: str = "track", value: int = 0, device: str = "") -> str:
+        """Control Kyler's Spotify (Premium): play music, pause, skip, volume, queue, what's playing, devices.
+
+        Routine and safe: just do it, no approval needed. Reply in a few words ("Playing X.").
+        If it says Spotify isn't linked, use action "connect" and give Kyler the link.
+
+        Args:
+            action: One of: play (query + kind; empty query resumes), pause, resume, next,
+                previous, volume (value 0-100), louder, quieter (value = step, default 10),
+                queue (query = song), now_playing, up_next, shuffle_on, shuffle_off,
+                repeat (query = track, context or off), devices, transfer (device = name),
+                search (query + kind), my_playlists, recently_played, connect (one-time
+                link for Kyler to link their Spotify account).
+            query: Song, artist, album or playlist name (for play, queue, search), or a spotify: URI.
+            kind: What query names: track, artist, album or playlist. "Play some Daft Punk" = artist; "play my gym playlist" = playlist.
+            value: Volume percent for volume, step for louder/quieter, or result count.
+            device: Optional device name to play on, e.g. "phone" or the PC's name.
+        """
+        return svc.spotify.control(action, query, kind, value, device)
+
     return [
         list_email, search_email, read_email, mark_email_read, file_email, draft_email,
         request_send_email, request_delete_email, list_events, add_event, request_delete_event,
         list_reminders, add_reminder, complete_reminder, request_delete_reminder,
         remember, recall, get_weather, list_pending_approvals,
-        record_lesson, propose_improvement, list_improvements,
+        record_lesson, propose_improvement, list_improvements, spotify,
     ]
 
 

@@ -35,6 +35,8 @@ class Settings:
     twilio_from_number: str = ""
     owner_phone: str = ""
     public_base_url: str = ""
+    spotify_client_id: str = ""
+    spotify_client_secret: str = ""
     data_dir: Path = field(default_factory=lambda: Path("./data"))
 
     @property
@@ -75,6 +77,8 @@ def load_settings(env_file: str | os.PathLike | None = ".env") -> Settings:
         twilio_from_number=e("TWILIO_FROM_NUMBER", ""),
         owner_phone=e("OWNER_PHONE", ""),
         public_base_url=e("PUBLIC_BASE_URL", "").rstrip("/"),
+        spotify_client_id=e("SPOTIFY_CLIENT_ID", "").strip(),
+        spotify_client_secret=e("SPOTIFY_CLIENT_SECRET", "").strip(),
         # Railway tells us where an attached volume is mounted; use it so memory survives updates.
         data_dir=Path(e("RAILWAY_VOLUME_MOUNT_PATH", "") or e("ULTRON_DATA_DIR", "./data")),
     )
