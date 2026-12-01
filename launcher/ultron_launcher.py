@@ -193,7 +193,7 @@ def listen(cfg: configparser.SectionProxy) -> None:
     import sounddevice as sd  # needs a microphone; imported here so the rest can be tested anywhere
 
     detector = ClapDetector(sensitivity=cfg.getfloat("sensitivity", fallback=6.0),
-                            min_level=cfg.getfloat("min_level", fallback=0.001))
+                            min_level=cfg.getfloat("min_level", fallback=0.0035))
     busy = threading.Event()
     lock = threading.Lock()
 

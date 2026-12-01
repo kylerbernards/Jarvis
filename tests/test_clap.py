@@ -65,6 +65,6 @@ def test_wake_lines_and_interface_command():
 
 def test_quiet_laptop_mic_still_hears_claps():
     hush = [0.0004] * 50
-    soft_clap = [0.012, 0.006]
+    soft_clap = [0.005, 0.003]
     levels = hush + soft_clap + [0.0004] * 15 + soft_clap + hush
     assert len(run(levels)) == 1
