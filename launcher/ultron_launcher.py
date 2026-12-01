@@ -456,7 +456,7 @@ def open_interface(cfg: configparser.SectionProxy) -> None:
             TEST_MODE.unlink()
         smooth = SMOOTH_START_UP or test
         if (smooth and cfg.getboolean("see_through_start_up", fallback=True) and sys.platform == "win32"
-                and open_interface_smooth(cfg, edge, "?overlay&bootonly&solid" if test else "?overlay&bootonly")):  # test: the more solid dial
+                and open_interface_smooth(cfg, edge, SOLID_DIAL)):
             return
         if cfg.getboolean("see_through_start_up", fallback=True) and not smooth:  # the start-up as it was before
             overlay = play_start_up_overlay(cfg, script="boot_overlay_old.py")
@@ -593,6 +593,8 @@ def record_brain_demo(cfg: configparser.SectionProxy, edge: str) -> None:
 
 
 TEST_FILE = HERE / "test_start.txt"
+# the more solid start-up dial: dark face, every line drawn (Kyler approved 2026-12-01 after 3 clean recordings)
+SOLID_DIAL = "?overlay&bootonly&solid"
 TEST_MODE = HERE / "test_mode.txt"  # with test_start.txt: Claude's recorded test of the new start-up
 
 
