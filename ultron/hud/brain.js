@@ -30,7 +30,7 @@
   #brain .bt i { font-style: normal; color: #ff3030; }
   #brain .bn { position: absolute; right: max(16px, env(safe-area-inset-right, 0px)); top: calc(230px + env(safe-area-inset-top, 0px));
     width: min(380px, calc(100vw - 32px)); max-height: calc(100vh - 290px); overflow: auto; box-sizing: border-box;
-    background: rgba(14, 4, 6, .86); border: 1px solid rgba(255, 48, 48, .4); padding: 18px 20px;
+    background: rgba(14, 4, 6, .95); border: 1px solid rgba(255, 48, 48, .4); padding: 18px 20px;
     clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
     transform: translateX(28px); opacity: 0; pointer-events: none;
     transition: opacity .45s cubic-bezier(.2,.7,.2,1), transform .45s cubic-bezier(.2,.7,.2,1); will-change: transform, opacity; scrollbar-width: thin; }
@@ -78,6 +78,8 @@
 
   // ---------------------------------------------------------------- data
   const isHub = (n) => n.kind === "folder" || n.hub;
+  // each source gets its own warm tint, so notes, school, calendar, people and music read apart at a glance
+  const TINT = { memory: "#ff9a7a", grade: "#ffc890", event: "#ff8fae", contact: "#ffa3c4", report: "#ffd27a", music: "#ff8a70", chat: "#ffb3b3" };
   const rad = (n) => (isHub(n) ? 6 : 3) + Math.sqrt(n.deg || 1) * 2.4;
   async function loadGraph() {
     const g = await window.__hud.api("/hud/api/brain");
@@ -117,7 +119,7 @@
     for (const n of G.nodes) {
       const hub = isHub(n), r = rad(n) * n.s * g2, a = n.a * g2;
       ctx.globalAlpha = a; ctx.shadowColor = "#ff3030"; ctx.shadowBlur = n === focus ? 28 : hub ? 16 : 8;
-      ctx.fillStyle = n === focus ? "#ffffff" : hub ? "#ff4a4a" : n.kind === "memory" ? "#ff9a7a" : n.kind === "assignment" ? (n.missing ? "#ffd0a0" : "#ffb070") : n.kind === "event" ? "#ff8fae" : "#ff6b5a";
+      ctx.fillStyle = n === focus ? "#ffffff" : hub ? "#ff4a4a" : n.kind === "assignment" ? (n.missing ? "#ffd0a0" : "#ffb070") : (TINT[n.kind] || "#ff6b5a");
       ctx.beginPath(); ctx.arc(n.x * g2, n.y * g2, r, 0, 6.283); ctx.fill(); ctx.shadowBlur = 0;
       if (a > 0.4 && (hub || cam.k > 0.95 || (lit && lit.has(n)) || G.nodes.length < 40)) {
         ctx.font = `${hub ? 600 : 500} ${(hub ? 13 : 11) * sk}px "Chakra Petch", "Segoe UI", sans-serif`; ctx.textAlign = "center";
@@ -131,8 +133,10 @@
   // ---------------------------------------------------------------- camera
   function overview() {
     focus = null; if (!G || !G.nodes.length) return;
-    const xs = G.nodes.map(n => n.x), ys = G.nodes.map(n => n.y);
-    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    // fit the main body of the map; with many nodes, a few far strays don't shrink everything else
+    const xs = G.nodes.map(n => n.x).sort((a, b) => a - b), ys = G.nodes.map(n => n.y).sort((a, b) => a - b);
+    const cut = G.nodes.length > 30 ? Math.floor(G.nodes.length * 0.03) : 0, last = G.nodes.length - 1 - cut;
+    const x0 = xs[cut], x1 = xs[last], y0 = ys[cut], y1 = ys[last];
     goal.x = (x0 + x1) / 2; goal.y = (y0 + y1) / 2;
     goal.k = Math.max(0.25, Math.min((W - 120) / (x1 - x0 + 140), (H - 220) / (y1 - y0 + 120), 2.2));
     els.mode.textContent = "Overview";
@@ -156,7 +160,7 @@
     paras.forEach(p => { const isLi = p.li; let h = "";
       for (const m of p.t.matchAll(/\S+|\s+/g)) { if (/\S/.test(m[0])) { text += m[0]; words.push(text.length); h += `<span class="w">${esc(m[0])}</span>`; } else { text += " "; h += " "; } }
       text += " "; html += isLi ? `<ul><li>${h}</li></ul>` : `<p>${h}</p>`; });
-    const path = n.kind === "memory" ? "Ultron's memory" : n.kind === "course" ? "Canvas" : n.kind === "event" ? "Calendar" : n.kind === "assignment" ? "Canvas / " + (n.folder || "") : n.kind === "folder" ? (n.folder ? n.folder + " / " : "") + "Folder" : (n.folder || "Notes");
+    const path = n.kind === "memory" ? "Ultron's memory" : n.kind === "course" ? "Canvas" : n.kind === "event" ? "Calendar" : (n.kind === "assignment" || n.kind === "grade") ? "Canvas / " + (n.folder || "") : n.kind === "folder" ? (n.folder ? n.folder + " / " : "") + "Folder" : (n.folder || "Notes");
     els.panel.innerHTML = `<div class="p">${esc(path.replace(/\//g, " / "))}</div><h2>${esc(n.label)}</h2><div class="sp idle"><i></i><span>Ready</span></div><div class="tx">${html}</div>`
       + (linked.length ? `<div class="lk">${linked.map(x => `<b data-id="${esc(x.id)}">${esc(x.label)}</b>`).join("")}</div>` : "");
     els.panel.querySelectorAll(".lk b").forEach(b => b.addEventListener("click", () => { const m = G.byId.get(b.dataset.id); if (m) select(m, false); }));
@@ -248,16 +252,18 @@
     try { await loadD3(); G = await loadGraph(); }
     catch { G = null; const t = "I couldn't load your notes just now."; await say(t); return; }
     focus = null; hover = null; history = []; closing = false;
-    els.count.textContent = `${G.nodes.length} notes · ${G.links.length} links`.replace(/^1 notes/, "1 note");
+    els.count.textContent = `${G.nodes.length} nodes · ${G.links.length} links`.replace(/^1 nodes/, "1 node");
     els.root.querySelector(".empty")?.remove();
     if (sim) sim.stop();
     sim = d3.forceSimulation(G.nodes)
       .force("link", d3.forceLink(G.links).id(d => d.id).distance(l => 40 + 6 * Math.min(6, Math.max(l.source.deg || 1, l.target.deg || 1))).strength(0.5))
       .force("charge", d3.forceManyBody().strength(G.nodes.length > 300 ? -110 : -240))
-      .force("x", d3.forceX(0).strength(0.035)).force("y", d3.forceY(0).strength(0.035 * Math.max(1, W / Math.max(1, H)) * 1.6))   // spread wide, like the screen
+      .force("x", d3.forceX(0).strength(d => d.deg ? 0.035 : 0.2)).force("y", d3.forceY(0).strength(d => (d.deg ? 0.035 : 0.2) * Math.max(1, W / Math.max(1, H)) * 1.6))   // loose notes stay near the rest, so "everything" fills the screen
+        // spread wide, like the screen
       .force("center", d3.forceCenter(0, 0)).force("collide", d3.forceCollide(d => rad(d) + 12).strength(0.9))
       .alphaDecay(0.03).stop();
-    sim.tick(Math.min(300, 120 + G.nodes.length));   // settle off-screen, so it opens calm, not wobbling
+    // settle off-screen, so it opens calm, not wobbling; a slice per frame keeps the core's motion from stalling
+    for (let left = Math.min(300, 120 + G.nodes.length); left > 0; left -= 25) { sim.tick(Math.min(25, left)); await new Promise(r => requestAnimationFrame(r)); }
     hud.clearPanels(); hud.closeBig(); hidePanel();
     open = true; window.__brainOpen = true;
     document.querySelector(".ui")?.classList.add("brainmode");
@@ -295,6 +301,9 @@
     if (ZOUT.test(q)) { goal.k = Math.max(0.2, goal.k / 1.6); return true; }
     const target = (q.match(PICK) || [])[1], n = target ? match(target) : null;
     if (n) { await select(n, n.kind === "note" || /\bread\b/i.test(q) || true); return true; }
+    // "show me / read me X" with no X in the brain: say so and leave the view as it is
+    if (target && /\b(show me|go to|focus on|open|read|pull up|bring up|zoom|take me to|look at)\b/i.test(q)) {
+      await say(`I couldn't find ${target.replace(/[.?!]+$/, "")} in your brain.`); return true; }
     // anything else ("quiz me on this", "summarize it"): Ultron's brain answers, knowing what's on screen
     const ctx = focus ? `(Kyler is looking at "${focus.id}" in the brain view of their Obsidian notes.) ` : "(Kyler is looking at the brain view of their Obsidian notes.) ";
     const hud = window.__hud; hud.setState("Thinking"); let text;
@@ -331,8 +340,11 @@
     (function tick(t) { frames.push(t); if (frames.length < 4000) requestAnimationFrame(tick); })(performance.now());
     const ready = () => window.__hud && document.getElementById("ui") && !document.getElementById("ui").hidden;
     const go = async () => { if (!ready()) return setTimeout(go, 300); await wait(2500);
-      for (const [q, ms] of [["show me my brain", 4500], ["show me MATH 241", 7000], ["read me chain rule", 9000], ["show me everything", 3500], ["close it", 2500]]) {
-        handle(q); await wait(ms); }
+      // uses whatever is really in the vault: the busiest hub, then one of its notes
+      const steps = [["show me my brain", 4500], [() => { const h = G && [...G.nodes].filter(isHub).sort((a, b) => b.deg - a.deg)[0]; return h ? "show me " + h.label : "zoom in"; }, 7000],
+        [() => { const h = focus, k = h && [...neighbors(h)].find(x => x !== h && x.kind === "note"); return k ? "read me " + k.label : "zoom out"; }, 9000],
+        ["show me everything", 3500], ["close it", 2500]];
+      for (const [q, ms] of steps) { handle(typeof q === "function" ? q() : q); await wait(ms); }
       const d = frames.slice(1).map((t, i) => t - frames[i]).sort((a, b) => a - b);
       const pct = (q) => +(d[Math.min(d.length - 1, Math.floor(d.length * q))] || 0).toFixed(1);
       const perf = { frames: d.length, median_ms: pct(0.5), p95_ms: pct(0.95), max_ms: pct(1), janky: d.filter(x => x > 50).length,
