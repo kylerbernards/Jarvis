@@ -48,7 +48,7 @@ from .config import Settings, load_settings
 from .icloud.calendar import MAIN_CALENDAR_NAMES
 from .services import Ultron
 from .store import Store
-from . import improve, telegram, watchers
+from . import improve, learn, telegram, watchers
 
 WATCH_INTERVAL_SECONDS = 600
 REFLECT_INTERVAL_SECONDS = 24 * 3600
@@ -305,6 +305,17 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
         except Exception as exc:
             svc.store.audit("ultron", "tool_error", f"telegram webhook: {exc}")
 
+    async def learn_loop() -> None:
+        """Keep getting to know Kyler: from new conversations every few minutes, and from
+        connected accounts once a day."""
+        while True:
+            await asyncio.sleep(learn.LEARN_INTERVAL_SECONDS)
+            for step in (learn.learn_from_conversations, learn.learn_from_accounts):
+                try:
+                    await asyncio.to_thread(step, brain)
+                except Exception as exc:
+                    svc.store.audit("ultron", "watcher_error", f"{step.__name__}: {exc}")
+
     async def reflect_loop() -> None:
         while True:
             await asyncio.sleep(REFLECT_INTERVAL_SECONDS)
@@ -315,7 +326,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
-        tasks = [asyncio.create_task(reflect_loop())] if brain.client else []
+        tasks = [asyncio.create_task(reflect_loop()), asyncio.create_task(learn_loop())] if brain.client else []
         if settings.icloud_configured and run_calendar_check:
             threading.Thread(target=check_calendar, daemon=True).start()
         if settings.sms_configured:
@@ -358,6 +369,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
                 "voice_error": voice.last_error,
                 "voice_ok": voice.ok,
                 "calendar": calendar_check,
+                "learning": learn.status(svc.store),
                 # True when the data folder is a mounted volume, so memory survives redeploys
                 "memory_saved": bool(os.environ.get("RAILWAY_VOLUME_MOUNT_PATH"))
                 or os.path.ismount(str(settings.data_dir.resolve())),
@@ -411,6 +423,17 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
     def forget_lesson(lesson_id: int) -> dict:
         """Remove a wrong lesson (ids are listed by GET /improvements)."""
         return {"ok": svc.store.forget_lesson(lesson_id)}
+
+    @app.get("/memory", dependencies=[Depends(require_token)])
+    def memory() -> dict:
+        """Everything Ultron has learned about Kyler, newest first."""
+        return {"facts": svc.store.recall("", limit=1000), "learning": learn.status(svc.store)}
+
+    @app.post("/memory/learn", dependencies=[Depends(require_token)])
+    def learn_now() -> dict:
+        """Run both kinds of learning right away (for checks)."""
+        return {"conversations": learn.learn_from_conversations(brain, force=True),
+                "accounts": learn.learn_from_accounts(brain, force=True)}
 
     @app.post("/improvements/review", dependencies=[Depends(require_token)])
     def review_now() -> dict:

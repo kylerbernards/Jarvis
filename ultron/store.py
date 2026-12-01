@@ -81,6 +81,11 @@ class Store:
         self._db = sqlite3.connect(str(path), check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._db.executescript(SCHEMA)
+        cols = {r[1] for r in self._db.execute("PRAGMA table_info(facts)")}
+        if "source" not in cols:  # older databases: facts didn't record where they came from
+            self._db.execute("ALTER TABLE facts ADD COLUMN source TEXT NOT NULL DEFAULT 'conversation'")
+        if "updated_at" not in cols:
+            self._db.execute("ALTER TABLE facts ADD COLUMN updated_at TEXT")
         self._db.commit()
 
     def _exec(self, sql: str, args: tuple = ()) -> sqlite3.Cursor:
@@ -95,13 +100,29 @@ class Store:
 
     # ---- facts (long-term memory) -------------------------------------------
 
-    def remember(self, topic: str, fact: str) -> int:
+    def remember(self, topic: str, fact: str, source: str = "conversation") -> int:
+        """Save a fact. Saving the same fact twice keeps the first copy."""
+        topic, fact = (topic.strip().lower() or "general"), fact.strip()
+        same = self._all("SELECT id FROM facts WHERE lower(fact) = ?", (fact.lower(),))
+        if same:
+            return int(same[0]["id"])
         cur = self._exec(
-            "INSERT INTO facts (topic, fact, created_at) VALUES (?, ?, ?)",
-            (topic.strip().lower(), fact.strip(), _now()),
+            "INSERT INTO facts (topic, fact, created_at, source) VALUES (?, ?, ?, ?)",
+            (topic, fact, _now(), source),
         )
-        self.audit("ultron", "remember", f"{topic}: {fact}")
+        self.audit("ultron", "remember", f"{topic}: {fact} ({source})")
         return int(cur.lastrowid)
+
+    def update_fact(self, fact_id: int, fact: str, source: str = "") -> bool:
+        """Replace a fact that changed or was wrong (keeps its id and topic)."""
+        old = self._all("SELECT fact, source FROM facts WHERE id = ?", (fact_id,))
+        fact = fact.strip()
+        if not old or not fact:
+            return False
+        self._exec("UPDATE facts SET fact = ?, source = ?, updated_at = ? WHERE id = ?",
+                   (fact, source or old[0]["source"], _now(), fact_id))
+        self.audit("ultron", "memory_updated", f"#{fact_id}: {old[0]['fact']} -> {fact}")
+        return True
 
     def recall(self, query: str = "", limit: int = 50) -> list[dict]:
         if not query:
@@ -113,13 +134,15 @@ class Store:
         )
 
     def forget(self, fact_id: int) -> bool:
+        old = self._all("SELECT fact FROM facts WHERE id = ?", (fact_id,))
         cur = self._exec("DELETE FROM facts WHERE id = ?", (fact_id,))
-        self.audit("ultron", "forget", str(fact_id))
+        self.audit("ultron", "forget", f"#{fact_id}: {old[0]['fact'] if old else ''}")
         return cur.rowcount > 0
 
     def all_facts_text(self, limit: int = 200) -> str:
-        rows = self._all("SELECT topic, fact FROM facts ORDER BY topic, id LIMIT ?", (limit,))
-        return "\n".join(f"- [{r['topic']}] {r['fact']}" for r in rows)
+        rows = self._all("SELECT id, topic, fact, source FROM facts ORDER BY topic, id LIMIT ?", (limit,))
+        noticed = lambda r: " (noticed, not told)" if r["source"] == "observed" else ""
+        return "\n".join(f"- #{r['id']} [{r['topic']}] {r['fact']}{noticed(r)}" for r in rows)
 
     # ---- conversation history -----------------------------------------------
 
@@ -127,6 +150,14 @@ class Store:
         self._exec(
             "INSERT INTO messages (channel, role, content, created_at) VALUES (?, ?, ?, ?)",
             (channel, role, content, _now()),
+        )
+
+    def messages_after(self, after_id: int = 0, limit: int = 200) -> list[dict]:
+        """Every conversation message after an id, oldest first (self-tests left out)."""
+        return self._all(
+            "SELECT id, channel, role, content, created_at FROM messages WHERE id > ? AND channel != 'selftest' "
+            "ORDER BY id LIMIT ?",
+            (after_id, limit),
         )
 
     def history(self, channel: str, limit: int = 20) -> list[dict]:
