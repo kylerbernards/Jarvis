@@ -104,7 +104,25 @@ def interface_command(cfg: configparser.SectionProxy, edge: str) -> list[str]:
             "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check"]
 
 
+def interface_is_open() -> bool:
+    """True while an Ultron window (Edge with the UltronHUD profile) is already open."""
+    if sys.platform != "win32":
+        return False
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "Get-CimInstance Win32_Process -Filter \"name='msedge.exe'\" | "
+             "Where-Object { $_.CommandLine -like '*UltronHUD*' } | Measure-Object | Select-Object -ExpandProperty Count"],
+            capture_output=True, text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return out.stdout.strip() not in ("", "0")
+    except Exception:
+        return False
+
+
 def open_interface(cfg: configparser.SectionProxy) -> None:
+    if interface_is_open():
+        LOG.info("Ultron is already open; not opening another window")
+        return
     edge = find_edge()
     if edge:
         subprocess.Popen(interface_command(cfg, edge))
