@@ -280,6 +280,7 @@ def play_start_up_overlay(cfg: configparser.SectionProxy) -> subprocess.Popen | 
             line = line.strip()
             if line in ("READY", "BOOTED"):
                 result[line] = True
+                LOG.info("Start-up window: %s", line)
                 if line == "BOOTED":
                     return
             elif line:
@@ -310,11 +311,13 @@ def open_interface(cfg: configparser.SectionProxy) -> None:
         except Exception as exc:
             LOG.warning("Couldn't save the microphone permission: %s", exc)
         overlay = play_start_up_overlay(cfg) if cfg.getboolean("see_through_start_up", fallback=True) else None
+        LOG.info("Opening the interface in Edge")
         subprocess.Popen(interface_command(cfg, edge, "?live" if overlay else ""))
         bring_to_front()
         if overlay:
             time.sleep(1.0)  # the interface holds white for 1.6 s, so swap windows while both are white
             overlay.kill()
+            LOG.info("Closed the start-up window")
         return
     import webbrowser
 
@@ -378,6 +381,25 @@ def wake_phrase_loop(cfg: configparser.SectionProxy, trigger) -> None:
         time.sleep(5)  # restart it if it ever stops
 
 
+TEST_FILE = HERE / "test_start.txt"
+
+
+def test_file_loop(trigger) -> None:
+    """Claude can start Ultron for a check by dropping test_start.txt into this folder; that start-up
+    is also recorded (screen_record.py) so Claude can see it frame by frame."""
+    while True:
+        try:
+            if TEST_FILE.exists():
+                TEST_FILE.unlink()
+                from screen_record import record
+
+                record(HERE / "recordings" / time.strftime("%Y%m%d-%H%M%S"), log=LOG)
+                trigger("test file")
+        except Exception as exc:
+            LOG.warning("Test start-up failed: %s", exc)
+        time.sleep(0.5)
+
+
 def listen(cfg: configparser.SectionProxy) -> None:
     import sounddevice as sd  # needs a microphone; imported here so the rest can be tested anywhere
 
@@ -414,6 +436,8 @@ def listen(cfg: configparser.SectionProxy) -> None:
 
     if cfg.getboolean("wake_phrase_on", fallback=True) and sys.platform == "win32":
         threading.Thread(target=wake_phrase_loop, args=(cfg, trigger), daemon=True).start()
+    if sys.platform == "win32":
+        threading.Thread(target=test_file_loop, args=(trigger,), daemon=True).start()
     LOG.info("Listening for a double clap. Ctrl+C to stop.")
     with sd.InputStream(channels=1, samplerate=SAMPLE_RATE, blocksize=BLOCK, dtype="float32", callback=on_audio):
         while True:
