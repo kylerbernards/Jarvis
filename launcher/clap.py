@@ -14,15 +14,22 @@ from dataclasses import dataclass, field
 @dataclass
 class ClapDetector:
     sensitivity: float = 6.0      # spike must be this many times the background level
-    min_level: float = 0.0035     # and at least this loud (0..1 full scale); laptop mic arrays are quiet
-    max_clap_len: float = 0.15    # a clap is over within this many seconds
+    min_level: float = 0.002      # and at least this loud (0..1 full scale); laptop mic arrays are quiet
+    max_clap_len: float = 0.1     # a clap is over within this many seconds
+    quiet_before: float = 0.35    # the first clap must follow this much quiet (talking rarely does)
+    max_mismatch: float = 4.0     # the two claps must be within this loudness ratio of each other
+    quiet_after: float = 0.3      # and nothing else may follow straight after (that would be talking)
     min_gap: float = 0.15         # seconds between the two claps
     max_gap: float = 0.9
     cooldown: float = 3.0         # ignore everything this long after a trigger
     _background: deque = field(default_factory=lambda: deque(maxlen=100))
     _spike_start: float | None = None
+    _spike_peak: float = 0.0
+    _prev_spike_end: float = -1e9
     _last_clap: float | None = None
+    _last_clap_peak: float = 0.0
     _cooldown_until: float = 0.0
+    _pending_until: float | None = None
 
     def background(self) -> float:
         if not self._background:
@@ -36,26 +43,44 @@ class ClapDetector:
             return False
         bg = self.background()
         warmed_up = len(self._background) >= 25  # learn the room for half a second first
-        loud = warmed_up and level >= self.min_level and level >= self.sensitivity * max(bg, 5e-4)
+        loud = warmed_up and level >= self.min_level and level >= self.sensitivity * max(bg, 3e-4)
         self._background.append(level)  # every block counts; the median ignores short claps
+
+        if self._pending_until is not None:
+            if loud:
+                self._pending_until = None  # more sound right after: not a clean double clap
+            elif t >= self._pending_until:
+                self._pending_until = None
+                self._cooldown_until = t + self.cooldown
+                return True
 
         if loud:
             if self._spike_start is None:
                 self._spike_start = t
+                self._spike_peak = 0.0
+            self._spike_peak = max(self._spike_peak, level)
             return False
 
         triggered = False
         if self._spike_start is not None:
-            length = t - self._spike_start
+            start, length, peak = self._spike_start, t - self._spike_start, self._spike_peak
+            quiet_gap = start - self._prev_spike_end
             self._spike_start = None
+            self._prev_spike_end = t
             if length <= self.max_clap_len:  # sharp and short: a clap, not talking or music
-                triggered = self._register_clap(t)
+                triggered = self._register_clap(t, peak, quiet_gap)
+            else:
+                self._last_clap = None
         return triggered
 
-    def _register_clap(self, t: float) -> bool:
-        if self._last_clap is not None and self.min_gap <= t - self._last_clap <= self.max_gap:
+    def _register_clap(self, t: float, peak: float, quiet_gap: float) -> bool:
+        if (self._last_clap is not None and self.min_gap <= t - self._last_clap <= self.max_gap
+                and max(peak, self._last_clap_peak) <= self.max_mismatch * min(peak, self._last_clap_peak)):
             self._last_clap = None
-            self._cooldown_until = t + self.cooldown
-            return True
-        self._last_clap = t
+            self._pending_until = t + self.quiet_after
+            return False
+        if quiet_gap >= self.quiet_before:
+            self._last_clap, self._last_clap_peak = t, peak
+        else:
+            self._last_clap = None
         return False

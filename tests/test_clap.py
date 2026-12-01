@@ -68,3 +68,10 @@ def test_quiet_laptop_mic_still_hears_claps():
     soft_clap = [0.005, 0.003]
     levels = hush + soft_clap + [0.0004] * 15 + soft_clap + hush
     assert len(run(levels)) == 1
+
+
+def test_choppy_talking_does_not_trigger():
+    syllable = [0.006, 0.004]
+    gap = [0.0003] * 8
+    talk = (syllable + gap) * 12
+    assert run([0.0003] * 50 + talk + [0.0003] * 50) == []

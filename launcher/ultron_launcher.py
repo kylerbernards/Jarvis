@@ -193,7 +193,7 @@ def listen(cfg: configparser.SectionProxy) -> None:
     import sounddevice as sd  # needs a microphone; imported here so the rest can be tested anywhere
 
     detector = ClapDetector(sensitivity=cfg.getfloat("sensitivity", fallback=6.0),
-                            min_level=cfg.getfloat("min_level", fallback=0.0035))
+                            min_level=cfg.getfloat("min_level", fallback=0.002))
     busy = threading.Event()
     lock = threading.Lock()
 
@@ -205,9 +205,16 @@ def listen(cfg: configparser.SectionProxy) -> None:
         LOG.info("Starting Ultron (%s)", why)
         threading.Thread(target=start_up, args=(cfg, busy), daemon=True).start()
 
+    loudest = {"level": 0.0, "since": time.monotonic()}
+
     def on_audio(indata, frames, time_info, status) -> None:
         level = float(np.sqrt(np.mean(np.square(indata[:, 0]))))
-        if detector.feed(level, time.monotonic()):
+        now = time.monotonic()
+        loudest["level"] = max(loudest["level"], level)
+        if now - loudest["since"] >= 30:  # a heartbeat in launcher.log, for tuning
+            LOG.info("Mic: background %.5f, loudest %.5f in the last 30 s", detector.background(), loudest["level"])
+            loudest.update(level=0.0, since=now)
+        if detector.feed(level, now):
             trigger("double clap")
 
     if cfg.getboolean("wake_phrase_on", fallback=True) and sys.platform == "win32":
