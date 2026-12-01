@@ -32,6 +32,9 @@ preferences, goals. Ultron reads this note before every reply.
 
 """
 SKIP_DIRS = {".obsidian", ".trash", ".git"}
+WIKILINK = re.compile(r"\[\[([^\]|#^]+)(?:[#^][^\]|]*)?(?:\|[^\]]*)?\]\]")
+STOPWORDS = set("""a an and are as at be by for from has have i in is it its my of on or so that the this
+to was were will with notes note week class""".split())
 
 
 def dav_password(settings: Settings) -> str:
@@ -147,8 +150,86 @@ class Notes:
         if p.exists() and not overwrite:
             raise NoteError(f"{self._rel(p)} already exists. Use append, or replace to rewrite it.")
         p.parent.mkdir(parents=True, exist_ok=True)
+        if not p.exists():
+            text = self.with_related_links(p, text)
         p.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
         return f"Saved {self._rel(p)}."
+
+    # ---- links: what the brain view draws ------------------------------------------------
+
+    def with_related_links(self, path: Path, text: str, limit: int = 3) -> str:
+        """Add a "Related" line linking a new note to its closest existing notes, so the
+        brain view fills in as Ultron saves notes. Skipped if the note already has links."""
+        if WIKILINK.search(text or ""):
+            return text
+        words = {w for w in re.findall(r"[a-z0-9]+", (path.stem + " " + (text or "")[:600]).lower())
+                 if len(w) > 2 and w not in STOPWORDS}
+        if not words:
+            return text
+        scored = []
+        for other in self._all_notes():
+            if other == path:
+                continue
+            body = other.read_text(encoding="utf-8", errors="replace")[:4000].lower()
+            title = set(re.findall(r"[a-z0-9]+", other.stem.lower()))
+            score = 4 * len(words & title) + sum(1 for w in words if w in body)
+            if other.parent == path.parent and other.parent != self.root:
+                score += 2
+            if score >= 3:
+                scored.append((score, other.stem))
+        if not scored:
+            return text
+        scored.sort(key=lambda x: (-x[0], x[1]))
+        names = []
+        for _, stem in scored:
+            if stem not in names:
+                names.append(stem)
+        links = " · ".join(f"[[{n}]]" for n in names[:limit])
+        return (text or "").rstrip() + f"\n\nRelated: {links}\n"
+
+    def graph(self) -> dict:
+        """Every note and folder as a node; [[links]] and folder membership as links."""
+        notes = self._all_notes()
+        by_stem: dict[str, str] = {}
+        for p in notes:
+            by_stem.setdefault(p.stem.lower(), self._rel(p))
+        nodes: dict[str, dict] = {}
+        links: set[tuple[str, str]] = set()
+
+        def folder_id(parts: tuple[str, ...]) -> str:
+            fid = "/".join(parts) + "/"
+            if fid not in nodes:
+                nodes[fid] = {"id": fid, "label": parts[-1], "kind": "folder", "folder": "/".join(parts[:-1])}
+                if len(parts) > 1:
+                    links.add((folder_id(parts[:-1]), fid))
+            return fid
+
+        for p in notes:
+            rel = self._rel(p)
+            parts = PurePosixPath(rel).parts
+            nodes[rel] = {"id": rel, "label": p.stem, "kind": "note", "folder": "/".join(parts[:-1]),
+                          "modified": int(p.stat().st_mtime)}
+            if len(parts) > 1:
+                links.add((folder_id(parts[:-1]), rel))
+        for p in notes:
+            rel = self._rel(p)
+            for m in WIKILINK.finditer(p.read_text(encoding="utf-8", errors="replace")):
+                target = PurePosixPath(m.group(1).strip()).stem.lower()
+                dest = by_stem.get(target)
+                if dest and dest != rel:
+                    links.add(tuple(sorted((rel, dest))))
+        # a "folder note" (School/MATH 241/MATH 241.md) is the folder's hub: one dot, not two
+        for fid, node in list(nodes.items()):
+            if node["kind"] != "folder":
+                continue
+            twin = fid + node["label"] + ".md"
+            if twin in nodes:
+                nodes[twin]["hub"] = True
+                del nodes[fid]
+                links = {tuple(sorted((twin if a == fid else a, twin if b == fid else b))) for a, b in links}
+                links = {(a, b) for a, b in links if a != b}
+        return {"nodes": list(nodes.values()),
+                "links": [{"source": a, "target": b} for a, b in sorted(links)]}
 
     def append(self, name: str, text: str) -> str:
         self.ensure()
