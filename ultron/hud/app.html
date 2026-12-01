@@ -900,7 +900,7 @@ function frame(nowMs) {
   const p = Math.min(t / LOAD_SECONDS, 1);
   const progress = ease(p) * 0.15 + p * 0.85;
 
-  if (p >= 1 && onlineAt === null) {
+  if (p >= 1 && onlineAt === null && !SKIP_BOOT) {   // ?live: the launcher decides when (liveStart), not this hidden timeline
     onlineAt = now; flash = 1;
     settleFrom = [...gyros, tumbleA, tumbleB].map(g => ({ x: wrap(g.rotation.x), y: wrap(g.rotation.y) }));
     $("status").textContent = greeting(); $("phase").textContent = "Online";
