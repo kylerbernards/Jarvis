@@ -169,3 +169,28 @@ def test_solid_start_up_dial():
         assert "if (SOLID_FACE) { face = new THREE.Mesh(new THREE.CircleGeometry(9.7, 120)" in html
         assert "step(.035, m), inFace)" in html  # solid only inside the face: no dark blob in the fly-in
         assert "camera.setViewOffset(innerWidth, innerHeight, -dx, -dy" in html  # dial exactly mid-screen (Kyler 2026-12-01: it sat high and left)
+
+
+def test_start_up_waits_for_the_server_instead_of_playing_into_a_dead_page(monkeypatch):
+    import sys
+    sys.path.insert(0, "launcher")
+    import ultron_launcher as ul
+    calls = []
+
+    class R:
+        def __init__(self, code):
+            self.status_code = code
+
+    codes = iter([502, 502, 200])
+
+    def fake_get(url, timeout):
+        calls.append(url)
+        code = next(codes)
+        return R(code)
+
+    monkeypatch.setattr(ul.httpx, "get", fake_get)
+    cfg = {"server_url": "https://x.example/"}
+    assert ul.wait_for_server(cfg, wait=5, pause=0) is True
+    assert len(calls) == 3 and calls[0] == "https://x.example/health"
+    monkeypatch.setattr(ul.httpx, "get", lambda url, timeout: R(502))
+    assert ul.wait_for_server(cfg, wait=0, pause=0) is False

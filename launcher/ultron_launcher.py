@@ -438,10 +438,33 @@ def open_interface_smooth(cfg: configparser.SectionProxy, edge: str, boot_query:
     return True
 
 
+SERVER_WAIT = 60.0  # seconds to wait for the server (Railway restarts, Wi-Fi coming back) before giving up
+
+
+def wait_for_server(cfg: configparser.SectionProxy, wait: float = SERVER_WAIT, pause: float = 2.0) -> bool:
+    """True as soon as the server answers (anything below 500); retries until `wait` runs out.
+    Stops the dial from playing into a dead page when the server restarts or the PC has no internet yet."""
+    url = cfg["server_url"].rstrip("/") + "/health"
+    end = time.monotonic() + wait
+    while True:
+        try:
+            if httpx.get(url, timeout=4).status_code < 500:
+                return True
+        except Exception:
+            pass
+        if time.monotonic() >= end:
+            return False
+        time.sleep(pause)
+
+
 def open_interface(cfg: configparser.SectionProxy) -> None:
     if ultron_window_open():  # Edge keeps running after its window closes, so look for the window itself
         LOG.info("Ultron is already open; bringing it to the front")
         bring_to_front(wait=2)
+        return
+    if not wait_for_server(cfg):
+        LOG.error("Ultron's server didn't answer for %.0f s; not opening the interface", SERVER_WAIT)
+        speak("I can't reach my server right now. Check the internet and clap again.")
         return
     edge = find_edge()
     if edge and BRAIN_TEST.exists():  # Claude's recorded check of the brain view (Kyler OK'd 2026-12-01)
