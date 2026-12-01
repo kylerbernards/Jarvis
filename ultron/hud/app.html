@@ -339,6 +339,7 @@ if (/[?&]overlay(&|$)/.test(location.search)) document.documentElement.classList
 <div class="fallback" id="fallback" hidden>This device couldn't start 3D graphics.</div>
 
 <script src="/hud/brain.js" defer></script>
+<script src="/hud/trades.js" defer></script>
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -1406,14 +1407,15 @@ async function onScreenAction(a, question, myRun, lit) {
     const w = shown.find(x => x.dataset.topic === a.panel) || (big && (a.panel === "week" || a.panel === "mail" || !shown.length) ? big : shown[shown.length - 1]);
     if (w) panelMoves.moveTo(w, "to the " + (a.position || "")); return; }
   if (a.action === "reset_positions") { panelMoves.reset(); return; }
-  if (a.action === "close") { if (a.panel === "week") closeBig(); else if (a.panel === "brain") { if (window.__brain && window.__brain.isOpen) window.__brain.close(); } else closePanel(a.panel); return; }
+  if (a.action === "close") { if (a.panel === "week") closeBig(); else if (a.panel === "brain") { if (window.__brain && window.__brain.isOpen) window.__brain.close(); } else if (a.panel === "trades") { if (window.__trades && window.__trades.isOpen) window.__trades.close(); } else closePanel(a.panel); return; }
   // Ultron's brain only opens what Kyler actually asked for (Kyler 2026-12-01: no unrequested pop-ups)
   // the words are only a backup now: the AI chose the panel from meaning, so any "show me / let me see / what's on..." wording passes
-  const asked = SHOW_INTENT.test(question) || (a.panel === "brain" ? /\b(brain|galax\w*|notes?|graph|stars?|universe|black hole|cosmos|constellations?|mind|memor(y|ies))\b/i.test(question)
+  const asked = SHOW_INTENT.test(question) || (a.panel === "trades" ? /\b(trades?|trading|profits?|p&l|bots?|chart|graph|positions?)\b/i.test(question) : a.panel === "brain" ? /\b(brain|galax\w*|notes?|graph|stars?|universe|black hole|cosmos|constellations?|mind|memor(y|ies))\b/i.test(question)
     : (PANEL_OF[a.panel] && PANEL_OF[a.panel].test(question)) || (a.panel === "week" ? BIG.week.test.test(question) : TOPICS[a.panel] && TOPICS[a.panel].test.test(question)));
   if (!asked) return;
   if (a.panel === "calendar" && BIG.week.test.test(question)) return;   // a week question gets the week view only, never the two-day schedule too
   if (a.panel === "brain") { if (window.__brain && !window.__brain.isOpen) window.__brain.open(); return; }
+  if (a.panel === "trades") { if (window.__trades && !window.__trades.isOpen) window.__trades.open(); return; }
   if (a.panel === "week") { if (!(bigOpen && bigKindOpen === "week")) { const x = await showBig("week", question, myRun); if (x) lit.push(x); } return; }
   if (TOPICS[a.panel] && !shown.some(w => w.dataset.topic === a.panel)) { const x = await showTopic(a.panel, question, myRun); if (x) lit.push(x); }
 }
@@ -1451,6 +1453,7 @@ async function answerClassic(question) {   // the old way, until Kyler switches 
   if (muted) { if (UNMUTE.test(question)) setMuted(false); else caption("Muted. Tap the core to unmute me.", 999, question); return; }
   if (UNMUTE.test(question)) { const t = "I'm already listening."; const r = ++runId; await speakPiece(t, (i) => caption(t, i, question), r); speaking = false; return; }
   if (MUTE.test(question)) { closeBig(); clearPanels(); const t = "Going quiet."; const r = ++runId; await speakPiece(t, (i) => caption(t, i, question), r); if (r === runId) setMuted(true); return; }
+  if (window.__trades && await window.__trades.handle(question)) return;   // "show me my trades" chart (trades.js)
   if (window.__brain && await window.__brain.handle(question)) return;   // "show me my brain" and its voice controls (brain.js)
   const myRun = ++runId; try { speechSynthesis.cancel(); } catch {} stopVoice();
   const bigKind = Object.keys(BIG).find(k => BIG[k].test.test(question));
@@ -1580,6 +1583,7 @@ async function answerNew(question) {
   if (muted) { if (UNMUTE.test(question)) setMuted(false); else caption("Muted. Tap the core to unmute me.", 999, question); return; }
   if (UNMUTE.test(question)) { const t = "I'm already listening."; const r = ++runId; await speakPiece(t, (i) => caption(t, i, question), r); speaking = false; return; }
   if (MUTE.test(question)) { closeBig(); clearPanels(); const t = "Going quiet."; const r = ++runId; await speakPiece(t, (i) => caption(t, i, question), r); if (r === runId) setMuted(true); return; }
+  if (window.__trades && await window.__trades.handle(question)) return;   // "show me my trades" chart (trades.js)
   if (window.__brain && await window.__brain.handle(question)) return;   // "show me my brain" and its voice controls (brain.js)
   const myRun = ++runId; try { speechSynthesis.cancel(); } catch {} stopVoice();
   if (moveByVoice(question.trim())) { const t = "There you go."; await speakPiece(t, (i) => caption(t, i, question), myRun);

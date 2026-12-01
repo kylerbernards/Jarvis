@@ -7,6 +7,7 @@ token-protected endpoints below, using the same ULTRON_TOKEN as the launcher.
   GET  /hud/{file}                    icons, app manifest
   GET  /hud/api/state                 everything the brief shows             [token]
   GET  /hud/api/panels                mail, calendar, reminders, weather      [token]
+  GET  /hud/api/trades                profit-over-time chart data            [token]
   GET  /hud/api/week                  the next 7 days of events + weather     [token]
   GET  /hud/api/mail/{uid}            one email in full (stays unread)       [token]
   POST /hud/api/reminders/{uid}/done  tick off a reminder                    [token]
@@ -40,6 +41,7 @@ FILES = {
     "icon-512.png": "image/png",
     "apple-touch-icon.png": "image/png",
     "brain.js": "text/javascript",
+    "trades.js": "text/javascript",
 }
 NO_CACHE = {"Cache-Control": "no-cache"}
 
@@ -203,6 +205,12 @@ def build_hud_router(brain: Brain, require_token: Callable, voice: Voice | None 
     @router.get("/hud/api/brain", dependencies=[Depends(require_token)])
     async def brain_graph() -> dict:
         return await asyncio.to_thread(svc.brain_graph)
+
+    # ---- "show me my trades": profit chart from the saved Grok bot reports (read-only) ----
+    @router.get("/hud/api/trades", dependencies=[Depends(require_token)])
+    async def trades_chart() -> dict:
+        from .trades import chart_data
+        return chart_data(await asyncio.to_thread(svc.trade_history, "", 500))
 
     brain_perf: list[dict] = []   # last few ?demo=brain runs, newest first (memory only)
 
