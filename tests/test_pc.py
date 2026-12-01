@@ -304,3 +304,22 @@ def test_wrong_lessons_can_be_removed():
         assert c.post(f"/lessons/{lesson}/forget", headers=AUTH).json() == {"ok": True}
         assert c.post(f"/lessons/{lesson}/forget", headers=AUTH).json() == {"ok": False}
     assert svc.store.lessons() == []
+
+
+def test_map_files_lists_names_only_two_levels_and_capped(home):
+    import json
+
+    (home / "Documents/School/WR 121").mkdir()
+    (home / "Documents/School/WR 121/deep.txt").write_text("secret contents")
+    (home / "Desktop/.hidden").write_text("x")
+    pc = FakePC(home)
+    data = json.loads(pc.run("map_files", {}))
+    folders = {f["name"]: f["items"] for f in data["folders"]}
+    assert set(folders) == {"Desktop", "Documents", "Downloads"}
+    school = next(i for i in folders["Documents"] if i["name"] == "School")
+    assert {"name": "WR 121", "dir": True} in school["items"]  # second level: names, no deeper
+    text = json.dumps(data)
+    assert "deep.txt" not in text and "secret contents" not in text and ".hidden" not in text
+    assert "AppData" not in text and "OneDrive" not in text
+    capped = json.loads(pc.run("map_files", {"value": 2}))
+    assert capped["count"] == 2 and capped["capped"]
