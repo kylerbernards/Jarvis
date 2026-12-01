@@ -34,7 +34,7 @@ LOG = logging.getLogger("ultron-launcher")
 
 ACTIONS = {
     "open_app", "open_website", "volume", "volume_status", "louder", "quieter", "mute", "unmute",
-    "find_files", "open_file", "open_folder", "lock", "cancel_shutdown",
+    "find_files", "map_files", "open_file", "open_folder", "lock", "cancel_shutdown",
     "close_app", "move_file", "delete_file", "sleep", "restart", "shutdown",
 }
 
@@ -279,6 +279,43 @@ class PC:
         lines = [f"{p} (changed {datetime.fromtimestamp(t):%b %d %Y})" for t, p in found[:limit]]
         more = f" Showing the newest {limit} of {len(found)}." if len(found) > limit else ""
         return "Found:\n" + "\n".join(lines) + more
+
+    def do_map_files(self, value: int = 0, **_) -> str:
+        """Names only (never contents) of folders and files in Desktop, Documents and Downloads,
+        two levels deep, for Ultron's brain view. JSON: {"folders": [{"name", "items": [...]}], "count"}."""
+        limit = value if 0 < value <= 1000 else 300
+        count, out = 0, []
+
+        def visible(p: Path) -> bool:
+            return not p.name.startswith(".") and p.name.lower() not in SKIP_DIRS and p.name.lower() != "desktop.ini"
+
+        def children(folder: Path) -> list[Path]:
+            try:
+                return sorted((p for p in folder.iterdir() if visible(p)), key=lambda p: (not p.is_dir(), p.name.lower()))
+            except OSError:
+                return []
+
+        for top in ("Desktop", "Documents", "Downloads"):
+            root = self.home / top
+            if not root.is_dir():
+                continue
+            items = []
+            for child in children(root):
+                if count >= limit:
+                    break
+                count += 1
+                entry = {"name": child.name, "dir": child.is_dir()}
+                if entry["dir"]:
+                    inner = []
+                    for grand in children(child):
+                        if count >= limit:
+                            break
+                        count += 1
+                        inner.append({"name": grand.name, "dir": grand.is_dir()})
+                    entry["items"] = inner
+                items.append(entry)
+            out.append({"name": top, "items": items})
+        return json.dumps({"folders": out, "count": count, "capped": count >= limit}, ensure_ascii=False)
 
     def do_open_file(self, target: str, **_) -> str:
         p = self.path(target)

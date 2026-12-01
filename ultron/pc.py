@@ -24,7 +24,7 @@ from typing import Any, Callable
 
 SAFE_ACTIONS = {
     "open_app", "open_website", "volume", "volume_status", "louder", "quieter", "mute", "unmute",
-    "find_files", "open_file", "open_folder", "lock", "cancel_shutdown",
+    "find_files", "map_files", "open_file", "open_folder", "lock", "cancel_shutdown",
 }
 RISKY_ACTIONS = {"close_app", "move_file", "delete_file", "sleep", "restart", "shutdown"}
 ALL_ACTIONS = SAFE_ACTIONS | RISKY_ACTIONS
