@@ -79,7 +79,7 @@
   // ---------------------------------------------------------------- data
   const isHub = (n) => n.kind === "folder" || n.hub;
   // each source gets its own warm tint, so notes, school, calendar, people and music read apart at a glance
-  const TINT = { memory: "#ff9a7a", grade: "#ffc890", event: "#ff8fae", contact: "#ffa3c4", report: "#ffd27a", music: "#ff8a70", chat: "#ffb3b3", file: "#e8a598", pcfolder: "#ff7f66" };
+  const TINT = { memory: "#ff9a7a", grade: "#ffc890", event: "#ff8fae", contact: "#ffa3c4", report: "#ffd27a", music: "#ff8a70", chat: "#ffb3b3", file: "#e8a598", pcfolder: "#ff7f66", lesson: "#ffc4a8", weather: "#ffd9a0", news: "#e0b8b0" };
   const rad = (n) => (isHub(n) ? 6 : 3) + Math.sqrt(n.deg || 1) * 2.4;
   async function loadGraph() {
     const g = await window.__hud.api("/hud/api/brain");
@@ -215,11 +215,19 @@
       const kids = [...neighbors(n)].filter(x => x !== n);
       const notes = kids.filter(k => k.kind === "note"), subs = kids.filter(k => k.kind === "folder" || k.kind === "course");
       const paras = n.extra ? [{ t: n.extra }] : [];
+      // things that carry their own text (weather days, headlines, lessons, contacts, songs...) are read out one by one
+      const items = kids.filter(k => k.text && !["note", "folder", "course", "assignment", "event"].includes(k.kind));
+      if (items.length && !notes.length) {
+        const order = [...items].sort((a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
+        paras.push({ t: `${n.label} has ${items.length} item${items.length === 1 ? "" : "s"}.` });
+        order.slice(0, 6).forEach(k => paras.push({ t: `${k.label}. ${k.text}`, li: true }));
+        if (items.length > 6) paras.push({ t: `And ${items.length - 6} more.` });
+      } else {
       paras.push({ t: `${n.label} has ${notes.length} note${notes.length === 1 ? "" : "s"}${subs.length ? ` and ${subs.length} folder${subs.length === 1 ? "" : "s"}` : ""}.` });
-      if (notes.length) paras.push({ t: notes.slice(0, 12).map(k => k.label).join(", ") + (notes.length > 12 ? `, and ${notes.length - 12} more.` : ".") });
+      if (notes.length) paras.push({ t: notes.slice(0, 12).map(k => k.label).join(", ") + (notes.length > 12 ? `, and ${notes.length - 12} more.` : ".") }); }
       const work = workOf(kids); if (work.length) paras.push(...workParas(work));
       const ev = eventsOf(n, kids); if (ev.length) paras.push(...eventParas(ev));
-      return showPanel(n, paras, [...subs, ...work, ...ev, ...notes].slice(0, 16));
+      return showPanel(n, paras, [...subs, ...work, ...ev, ...notes, ...kids.filter(k => k.text && !["note", "folder", "course", "assignment", "event"].includes(k.kind))].slice(0, 16));
     }
     let r; if (n.kind !== "note") r = { text: n.text || n.label };
     else { try { r = await window.__hud.api("/hud/api/brain/note?path=" + encodeURIComponent(n.id)); } catch { r = { text: "" }; } }
