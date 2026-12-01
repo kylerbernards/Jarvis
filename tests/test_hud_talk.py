@@ -54,3 +54,14 @@ def test_strip_record():
     from ultron.agent import strip_record
     assert strip_record("Hi there.\n\n[Ultron's record of tools actually run for this reply: none]") == "Hi there."
     assert strip_record("Hi. [Ultron's record of tools actually run for this reply: a {\"b\": 1") == "Hi."
+
+
+def test_kyler_can_interrupt_ultron_without_ultron_interrupting_itself():
+    # Kyler 2026-12-01: "if i start speaking ultron stops, like i can interrupt him"
+    assert "function stopTalking()" in APP and 'barge("louder voice")' in APP and 'barge("heard words")' in APP
+    # Ultron's own voice must not trigger it: learn the echo level first, need much louder + sustained + Kyler's voiceprint
+    assert "const learning = now - spokeSince < 400;" in APP and "e > echoLvl * (vp && an ? 8 : 12)" in APP
+    assert "if (loudAt.length < 28) return;" in APP and "vdist(pr, vp, vp.scale) > vp.thr * 1.3" in APP
+    # the echo fix is still there and Kyler's words right after an interruption aren't dropped as a tail
+    assert "function isEcho(t)" in APP and "performance.now() - bargedAt > 15000 && performance.now() - lastSpeaking < 1500" in APP
+    assert "if (!TALK2 || !speaking || muted || enrolling)" in APP  # only in the new mode, never while muted or learning his voice
