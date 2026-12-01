@@ -98,7 +98,7 @@
     raf = requestAnimationFrame(frame);
     const dt = Math.min(64, now - (lastFrame || now)); lastFrame = now;
     const e = ease(0.085, dt), ea = ease(0.12, dt);
-    cam.x += (goal.x - cam.x) * e; cam.y += (goal.y - cam.y) * e; cam.k += (goal.k - cam.k) * e;
+    cam.x += (goal.x - cam.x) * e; cam.y += (goal.y - cam.y) * e; cam.k *= Math.pow(goal.k / cam.k, ease(0.07, dt));   // zoom eases in log space, so big zoom-outs glide instead of snapping
     const ctx = els.ctx; ctx.clearRect(0, 0, W, H);
     if (!G) return;
     const lit = focus ? neighbors(focus) : (hover ? neighbors(hover) : null);
@@ -121,13 +121,38 @@
       ctx.globalAlpha = a; ctx.shadowColor = "#ff3030"; ctx.shadowBlur = n === focus ? 28 : hub ? 16 : 8;
       ctx.fillStyle = n === focus ? "#ffffff" : hub ? "#ff4a4a" : n.kind === "assignment" ? (n.missing ? "#ffd0a0" : "#ffb070") : (TINT[n.kind] || "#ff6b5a");
       ctx.beginPath(); ctx.arc(n.x * g2, n.y * g2, r, 0, 6.283); ctx.fill(); ctx.shadowBlur = 0;
-      if (a > 0.4 && (hub || cam.k > 0.95 || (lit && lit.has(n)) || G.nodes.length < 40)) {
-        ctx.font = `${hub ? 600 : 500} ${(hub ? 13 : 11) * sk}px "Chakra Petch", "Segoe UI", sans-serif`; ctx.textAlign = "center";
-        ctx.fillStyle = n === focus ? "#ffffff" : hub ? "#f3e9e9" : "rgba(243,233,233,.78)";
-        ctx.fillText(n.label, n.x * g2, n.y * g2 + r + 13 * sk);
-      }
+      n.r = r;
     }
     ctx.restore(); ctx.globalAlpha = 1;
+    drawLabels(lit, g2, ea);
+  }
+
+  // Labels are drawn on screen, most important first; one that would overlap a label already placed
+  // (or run off the screen) fades out instead of piling on top. Each label eases in and out, so nothing pops.
+  function drawLabels(lit, g2, ea) {
+    const ctx = els.ctx, zs = Math.sqrt(cam.k), placed = [];
+    const rank = (n) => (n === focus ? 4 : 0) + (lit && lit.has(n) ? 2 : 0) + (isHub(n) ? 1 : 0) + n.deg / 1000;
+    ctx.textAlign = "center";
+    for (const n of [...G.nodes].sort((a, b) => rank(b) - rank(a))) {
+      const hub = isHub(n), size = (hub ? 13 : 11) * zs, a = n.a * g2;
+      const sx = (n.x * g2 - cam.x) * cam.k + W / 2, sy = (n.y * g2 - cam.y) * cam.k + H / 2 + (n.r || 0) * cam.k + 13 * zs;
+      let want = a > 0.4 && (hub || cam.k > 0.95 || (lit && lit.has(n)) || G.nodes.length < 40);
+      ctx.font = `${hub ? 600 : 500} ${size}px "Chakra Petch", "Segoe UI", sans-serif`;
+      let box = null;
+      if (want) {
+        const w = ctx.measureText(n.label).width, x0 = Math.max(8, Math.min(W - 8 - w, sx - w / 2));
+        box = { x0, x1: x0 + w, y0: sy - size, y1: sy + 3 };
+        if (box.y0 < 0 || box.y1 > H || placed.some(b => box.x0 < b.x1 + 4 && box.x1 > b.x0 - 4 && box.y0 < b.y1 && box.y1 > b.y0)) want = false;
+      }
+      n.la = (n.la || 0) + ((want ? 1 : 0) - (n.la || 0)) * ea;
+      if (want) placed.push(box);
+      if (n.la < 0.02) continue;
+      const w = box ? box.x1 - box.x0 : ctx.measureText(n.label).width, x = box ? box.x0 + w / 2 : Math.max(8 + w / 2, Math.min(W - 8 - w / 2, sx));
+      ctx.globalAlpha = n.la * a;
+      ctx.fillStyle = n === focus ? "#ffffff" : hub ? "#f3e9e9" : "rgba(243,233,233,.78)";
+      ctx.fillText(n.label, x, sy);
+    }
+    ctx.globalAlpha = 1;
   }
 
   // ---------------------------------------------------------------- camera
@@ -295,7 +320,9 @@
     if (!open || closing) { if (OPEN.test(q)) { await openBrain(q); return true; } return false; }
     if (CLOSE.test(q) && !/\bnote\b/i.test(q)) { close(false); return true; }
     if (STOP.test(q)) { window.__hud.newRun(); window.__hud.done(); if (spoken) speakingBadge(false, "Stopped"); return true; }
-    if (OPEN.test(q) || ALL.test(q)) { hidePanel(); overview(); await say("Everything."); return true; }
+    if (OPEN.test(q) || ALL.test(q)) { const had = els.panel.classList.contains("on"); hidePanel();
+      if (had && !reduce) await wait(260);   // let the panel fade first, so its text never sits over the map as it spreads out
+      overview(); await say("Everything."); return true; }
     if (BACK.test(q)) { const prev = history.pop(); if (prev) { focus = null; focusOn(prev, true); history.pop(); await notePanel(prev); } else { hidePanel(); overview(); } window.__hud.newRun(); window.__hud.done(); return true; }
     if (ZIN.test(q) && !/\bon\b|\bto\b/i.test(q)) { goal.k = Math.min(5, goal.k * 1.6); return true; }
     if (ZOUT.test(q)) { goal.k = Math.max(0.2, goal.k / 1.6); return true; }
