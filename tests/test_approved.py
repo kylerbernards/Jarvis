@@ -77,6 +77,7 @@ def test_smooth_hand_over_from_start_up_to_interface():
     assert 'f"?live&wait&fade=1.0&at={at}"' in src  # fades in when the dial reaches white, focus or not
     assert "si.wShowWindow = 0  # SW_HIDE" in src
     assert "time.sleep(0.3)  # the interface is white too, so swap while both are white" in src
+    assert "\nSMOOTH_START_UP = True" in src  # Kyler's own start-up uses the smooth flow
 
 
 def test_start_up_dial_is_really_see_through():
