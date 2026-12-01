@@ -295,10 +295,14 @@ class PC:
             except OSError:
                 return []
 
+        roots = []  # Windows may keep Desktop or Documents in OneDrive instead of the user folder
         for top in ("Desktop", "Documents", "Downloads"):
-            root = self.home / top
-            if not root.is_dir():
-                continue
+            if (self.home / top).is_dir():
+                roots.append((top, self.home / top))
+            for drive in sorted(p for p in self.home.glob("OneDrive*") if p.is_dir()):
+                if (drive / top).is_dir():
+                    roots.append((f"{top} ({drive.name})", drive / top))
+        for top, root in roots:
             items = []
             for child in children(root):
                 if count >= limit:
