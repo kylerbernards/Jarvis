@@ -104,6 +104,22 @@ class Ultron:
     def read_email(self, uid: str, folder: str = "INBOX") -> dict:
         return self.mail.read_message(uid, folder)
 
+    def bot_reports(self, limit: int = 3) -> list[dict]:
+        """Newest "Grok bot report" emails in full, from Inbox and Junk (read-only; never changes mail)."""
+        found = []
+        for folder in ("INBOX", "Junk"):
+            try:
+                found += [(folder, m) for m in self.mail.search("Grok bot report", folder, 10)]
+            except Exception:
+                continue  # a folder that is missing or unreachable just has no reports
+        found.sort(key=lambda fm: fm[1].get("date", ""), reverse=True)
+        out = []
+        for folder, m in found[:max(1, min(limit, 10))]:
+            full = self.mail.read_message(m["uid"], folder)
+            out.append({"date": full.get("date", ""), "from": full.get("from", ""),
+                        "subject": full.get("subject", ""), "text": full.get("body", "")})
+        return out
+
     def mark_email_read(self, uid: str, folder: str = "INBOX") -> str:
         self.mail.mark_read(uid, folder)
         self.store.audit("ultron", "mark_read", f"{folder}/{uid}")

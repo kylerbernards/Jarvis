@@ -158,3 +158,16 @@ def test_voice_chat_self_test_checks_the_real_path():
     client, _ = stream_client([sse([{"type": "text", "text": "**Four**"}])])
     out = voice_chat_self_test(Brain(svc, client=client))
     assert out["result"].startswith("failed") and "weather" in out["result"] and "markdown" in out["result"]
+
+
+def test_bot_reports_only_returns_grok_report_mail_newest_first():
+    from tests.fakes import FakeMail
+    from ultron.services import Ultron
+    row = {"from": "bot", "to": "k", "unread": True, "snippet": "", "body": ""}
+    svc = Ultron.__new__(Ultron)
+    svc._mail = FakeMail([
+        {**row, "uid": "1", "subject": "Grok bot report", "date": "2026-11-30T08:00:00", "body": "old"},
+        {**row, "uid": "2", "subject": "Grok bot report", "date": "2026-12-01T08:00:00", "body": "new"},
+        {**row, "uid": "3", "subject": "Dinner", "date": "2026-12-02T08:00:00", "body": "x"}])
+    out = svc.bot_reports(1)
+    assert len(out) == 1 and out[0]["text"] == "new"
