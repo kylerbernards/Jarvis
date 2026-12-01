@@ -162,6 +162,19 @@ def make_tools(svc: Ultron) -> list:
 
     @beta_tool
     @logged
+    def bot_reports(limit: int = 3) -> str:
+        """Read Kyler's Grok trading-bot reports (emails titled "Grok bot report", kept in Junk or Inbox).
+        Use when he asks for his bot report, how the bots are doing or what they traded. Read-only: you
+        can only report what the bots emailed; never place trades or touch keys. Summarise aloud in two
+        or three sentences (profit or loss, trades, anything odd) and say how old the report is.
+
+        Args:
+            limit: How many of the newest reports, at most 10.
+        """
+        return _json(svc.bot_reports(limit))
+
+    @beta_tool
+    @logged
     def mark_email_read(uid: str, folder: str = "INBOX") -> str:
         """Mark an email as read.
 
@@ -505,7 +518,7 @@ def make_tools(svc: Ultron) -> list:
         return svc.pc_action(action, target, value, destination)
 
     return [
-        list_email, search_email, read_email, mark_email_read, file_email, draft_email,
+        list_email, search_email, read_email, bot_reports, mark_email_read, file_email, draft_email,
         request_send_email, request_delete_email, list_events, add_event, change_event, request_delete_event,
         remember, recall, correct_memory, forget_memory, get_weather, list_pending_approvals,
         record_lesson, propose_improvement, list_improvements, send_improvements_to_telegram, spotify, canvas,
