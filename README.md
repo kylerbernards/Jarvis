@@ -78,6 +78,11 @@ You need these. Ultron never asks for your main Apple password.
    `https://<your-server>/spotify/connect` and type the Ultron key). Ultron can then play,
    pause, skip, change volume, play a song, artist, album or playlist, queue songs and say
    what's playing. Spotify must be open on some device (PC or phone).
+9. **Canvas (college, read-only).** In Canvas go to Account > Settings > "+ New Access Token",
+   copy the token and put it in Railway as `CANVAS_TOKEN`. `CANVAS_URL` defaults to
+   `https://canvas.uoregon.edu`; set it for another school. Ultron can then say what's due,
+   what's missing, grades, newly graded work and announcements, and the startup brief
+   mentions work due today and tomorrow. It never submits or posts anything.
 
 Without an API key the server still works: the brief is a plain summary and chat is off.
 

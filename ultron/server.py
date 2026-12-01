@@ -15,6 +15,7 @@ Endpoints
   /mcp/<ULTRON_TOKEN>/         same bridge, key in the link (for other tools)
   /authorize /token /register  OAuth sign-in for the Claude app connector
   /spotify/...                 link Kyler's Spotify, now playing (see spotify_routes.py)
+  /canvas/api/upcoming         Canvas assignments + grades for the interface   [token]
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from pydantic import BaseModel
 from .agent import Brain
 from .bridge import create_bridge
 from .hud_routes import build_hud_router
+from .canvas_routes import build_canvas_router
 from .spotify_routes import build_spotify_router
 from .oauth import OAuth, RequireBearer, build_router
 from .config import Settings, load_settings
@@ -157,6 +159,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
         return {"ok": True, "icloud": settings.icloud_configured, "brain": bool(brain.client),
                 "sms": settings.sms_configured,
                 "spotify": {"keys": svc.spotify.configured, "linked": svc.spotify.connected},
+                "canvas": svc.canvas.status(),
                 # True when the data folder is a mounted volume, so memory survives redeploys
                 "memory_saved": bool(os.environ.get("RAILWAY_VOLUME_MOUNT_PATH"))
                 or os.path.ismount(str(settings.data_dir.resolve())),
@@ -217,6 +220,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
 
     app.include_router(build_hud_router(brain, require_token))
     app.include_router(build_spotify_router(svc.spotify, settings.token, require_token))
+    app.include_router(build_canvas_router(svc.canvas, require_token))
 
     oauth = OAuth(svc.store, settings.token, settings.public_base_url)
     app.include_router(build_router(oauth))

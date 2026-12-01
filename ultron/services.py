@@ -16,6 +16,7 @@ from . import info
 from .config import Settings
 from .icloud.calendar import ICloudCalendar, due_today
 from .icloud.mail import ICloudMail
+from .canvas import Canvas, CanvasError
 from .spotify import Spotify
 from .store import Store
 
@@ -51,6 +52,7 @@ class Ultron:
         hourly_fn: Callable[[], list[dict]] | None = None,
         week_weather_fn: Callable[[], list[dict]] | None = None,
         spotify: Spotify | None = None,
+        canvas: Canvas | None = None,
     ):
         self.settings = settings
         self.store = store
@@ -60,6 +62,7 @@ class Ultron:
         if calendar is None and settings.icloud_configured:
             calendar = ICloudCalendar(settings.icloud_username, settings.icloud_app_password, settings.timezone)
         self.spotify = spotify or Spotify(settings, store)
+        self.canvas = canvas or Canvas(settings)
         self._mail = mail
         self._calendar = calendar
         self._weather_fn = weather_fn or (lambda: info.weather(settings.lat, settings.lon, periods=4))
@@ -223,6 +226,10 @@ class Ultron:
         attempt("unread_email", lambda: self.mail.list_messages("INBOX", True, 8))
         attempt("weather", self._weather_fn)
         attempt("headlines", self._news_fn)
+        if self.canvas.configured:
+            attempt("schoolwork", lambda: self.canvas.brief(today))
+        else:
+            data["schoolwork"] = None
         data["pending_approvals"] = [
             {"id": a["id"], "summary": a["summary"]} for a in self.store.pending_approvals()
         ]
@@ -252,6 +259,11 @@ def format_brief_plain(data: dict) -> str:
         lines.append(f"{len(data['unread_email'])} unread emails, newest from:")
         for m in data["unread_email"][:5]:
             lines.append(f"- {m['from'].split('<')[0].strip()}: {m['subject']}")
+    school = data.get("schoolwork") or {}
+    if school.get("due_soon"):
+        lines.append("Schoolwork due: " + "; ".join(f"{a['title']} ({a['course']}) {a['due_text']}" for a in school["due_soon"][:6]) + ".")
+    if school.get("missing"):
+        lines.append(f"{len(school['missing'])} assignment(s) are marked missing in Canvas.")
     if data.get("headlines"):
         lines.append("Headlines: " + " / ".join(h["title"] for h in data["headlines"][:3]) + ".")
     if data.get("pending_approvals"):
