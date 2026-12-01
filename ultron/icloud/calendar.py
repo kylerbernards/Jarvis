@@ -53,6 +53,16 @@ def _iso(value: Any) -> str:
     return v.isoformat() if isinstance(v, (date, datetime)) else str(v)
 
 
+def _alert_minutes(comp: Any) -> int | None:
+    """Minutes before the start of the event's first alert (None if it has none)."""
+    for alarm in comp.walk("VALARM"):
+        trig = alarm.get("TRIGGER")
+        delta = getattr(trig, "dt", None)
+        if isinstance(delta, timedelta):
+            return int(-delta.total_seconds() // 60)
+    return None
+
+
 def parse_components(ics: str, kind: str) -> list[dict]:
     """Pull VEVENT or VTODO components out of an iCalendar string."""
     out = []
@@ -74,6 +84,7 @@ def parse_components(ics: str, kind: str) -> list[dict]:
                 made_by_ultron=made_by_ultron(item["uid"]),
                 repeats=bool(comp.get("RRULE") or comp.get("RECURRENCE-ID")),
                 text_me=str(comp.get(TEXT_ME_PROP, "") or "") == "1",
+                alert_minutes=_alert_minutes(comp),
             )
         else:
             item.update(

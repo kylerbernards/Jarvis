@@ -262,6 +262,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
                 await asyncio.to_thread(notify, settings, svc.store, alert)
 
     calendar_check: dict = {"write_test": svc.store.get("calendar.write_test", "not run"),
+                            "request_test": svc.store.get("calendar.request_test", "not run"),
                             "default_calendar_is_main": None}
 
     def check_calendar() -> None:
@@ -273,6 +274,18 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
             if calendar_check["write_test"] != "ok":
                 calendar_check["write_test"] = svc.calendar_self_test()
                 svc.store.set("calendar.write_test", calendar_check["write_test"])
+            tries = int(svc.store.get("calendar.request_test_tries", "0") or 0)
+            if (calendar_check["write_test"] == "ok" and calendar_check["request_test"] != "ok"
+                    and brain.client and tries < 3):
+                from .agent import calendar_agent_self_test
+
+                svc.store.set("calendar.request_test_tries", str(tries + 1))
+                calendar_check["request_test"] = "running"
+                try:
+                    calendar_check["request_test"] = calendar_agent_self_test(brain)
+                except Exception as exc:
+                    calendar_check["request_test"] = f"failed: {exc}"
+                svc.store.set("calendar.request_test", calendar_check["request_test"])
         except Exception as exc:
             calendar_check["write_test"] = f"failed: {exc}"
         svc.store.audit("ultron", "calendar_self_test", str(calendar_check))
