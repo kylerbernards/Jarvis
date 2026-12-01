@@ -1035,8 +1035,49 @@ function caption(text, upto, you) {
 }
 
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
-// speak one piece; calls onIdx(charIndex) as words go by (real word timings when the browser gives them, an estimate otherwise)
+// Ultron's own voice (ElevenLabs, through the server), with the exact time of every word.
+// If it isn't set up or can't be reached, the computer's built-in voice speaks instead.
+let cloudVoice = null, curAudio = null;
+function stopVoice() { if (curAudio) { try { curAudio.pause(); } catch {} curAudio = null; } }
+async function fetchVoice(text) {
+  if (typeof getKey !== "function" || !getKey() || cloudVoice === false) return null;
+  try {
+    const r = await fetch("/hud/api/speak", { method: "POST", headers: { Authorization: "Bearer " + getKey(), "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+    if (r.status === 404) { cloudVoice = false; return null; }
+    if (!r.ok) return null;
+    cloudVoice = true; return await r.json();
+  } catch { return null; }
+}
 function speakPiece(text, onIdx, myRun) {
+  setState("Thinking");
+  return fetchVoice(text).then((v) => {
+    if (myRun !== runId) { onIdx(text.length); return; }
+    if (!v || !v.audio) return speakBuiltIn(text, onIdx, myRun);
+    return new Promise((resolve) => {
+      stopVoice(); try { speechSynthesis.cancel(); } catch {}
+      const a = new Audio("data:audio/mpeg;base64," + v.audio); curAudio = a;
+      const words = v.words || []; let k = 0, done = false;
+      const finish = () => { if (done) return; done = true; if (curAudio === a) curAudio = null; onIdx(text.length); resolve(); };
+      const backup = () => { if (done) return; done = true; if (curAudio === a) curAudio = null; speakBuiltIn(text, onIdx, myRun).then(resolve); };
+      const tick = () => {
+        if (done) return;
+        if (myRun !== runId) { try { a.pause(); } catch {} return finish(); }
+        while (k < words.length && words[k].t <= a.currentTime) {
+          const w = words[k++], wd = (text.slice(0, w.end).match(/\S+$/) || [""])[0];
+          onIdx(w.end); wordPulse(0.6 + Math.min(wd.length, 9) * 0.07);
+        }
+        requestAnimationFrame(tick);
+      };
+      a.onplay = () => { speaking = true; setState("Speaking"); requestAnimationFrame(tick); };
+      a.onended = finish;
+      a.onerror = backup;
+      a.play().catch(backup);
+    });
+  });
+}
+
+// the computer's built-in voice; calls onIdx(charIndex) as words go by (real word timings when the browser gives them, an estimate otherwise)
+function speakBuiltIn(text, onIdx, myRun) {
   return new Promise((resolve) => {
     let done = false, started = false, fell = false, gotB = false, est = null;
     const finish = () => { if (done) return; done = true; clearInterval(est); onIdx(text.length); resolve(); };
@@ -1065,7 +1106,7 @@ async function answer(question) {
   if (muted) { if (UNMUTE.test(question)) setMuted(false); else caption("Muted. Tap the core to unmute me.", 999, question); return; }
   if (UNMUTE.test(question)) { const t = "I'm already listening."; const r = ++runId; await speakPiece(t, (i) => caption(t, i, question), r); speaking = false; return; }
   if (MUTE.test(question)) { closeBig(); clearPanels(); const t = "Going quiet."; const r = ++runId; await speakPiece(t, (i) => caption(t, i, question), r); if (r === runId) setMuted(true); return; }
-  const myRun = ++runId; try { speechSynthesis.cancel(); } catch {}
+  const myRun = ++runId; try { speechSynthesis.cancel(); } catch {} stopVoice();
   const bigKind = Object.keys(BIG).find(k => BIG[k].test.test(question));
   if (bigKind) {
     const B = BIG[bigKind];
@@ -1181,7 +1222,7 @@ PALETTES.muted = { hot: "#ffd9d2", mid: "#ff2323", edge: "#b80000", ring: "#ff3b
 let muted = false, freezeT = null, rec = null;
 const topState = document.querySelector(".ui-top span:last-child"); if (topState) topState.classList.add("st");
 function setMuted(on) {
-  muted = on; runId++; try { speechSynthesis.cancel(); } catch {} try { recA && recA.abort(); } catch {}
+  muted = on; runId++; try { speechSynthesis.cancel(); } catch {} stopVoice(); try { recA && recA.abort(); } catch {}
   speaking = false; clearTimeout(freezeT);
   document.body.classList.toggle("muted", on);
   if (topState) topState.textContent = on ? "Muted" : "Online";

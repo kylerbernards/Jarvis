@@ -213,6 +213,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
                 "sms": settings.sms_configured,
                 "spotify": {"keys": svc.spotify.configured, "linked": svc.spotify.connected},
                 "canvas": svc.canvas.status(),
+                "voice": bool(settings.elevenlabs_api_key),
                 # True when the data folder is a mounted volume, so memory survives redeploys
                 "memory_saved": bool(os.environ.get("RAILWAY_VOLUME_MOUNT_PATH"))
                 or os.path.ismount(str(settings.data_dir.resolve())),

@@ -1,0 +1,69 @@
+import base64
+
+import httpx
+from fastapi.testclient import TestClient
+
+from fakes import FakeCalendar, FakeMail
+from ultron.agent import Brain
+from ultron.config import Settings
+from ultron.hud_routes import build_hud_router
+from ultron.server import create_app
+from ultron.services import Ultron
+from ultron.store import Store
+from ultron.voice import Voice, VoiceError, word_times
+
+TOKEN = "t" * 32
+VID = "AbCdEfGhIjKlMnOpQr12"
+
+
+def fake_http(calls):
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(req)
+        assert req.headers["xi-api-key"] == "k"
+        if req.url.path == "/v1/voices":
+            return httpx.Response(200, json={"voices": [{"name": "Other", "voice_id": "x" * 20},
+                                                        {"name": "Ultron British", "voice_id": VID}]})
+        assert req.url.path == f"/v1/text-to-speech/{VID}/with-timestamps"
+        text = req.read().decode()
+        assert '"speed":0.9' in text.replace(' ', '') and "eleven_multilingual_v2" in text
+        chars = list("Hi sir.")
+        return httpx.Response(200, json={
+            "audio_base64": base64.b64encode(b"mp3").decode(),
+            "alignment": {"characters": chars, "character_start_times_seconds": [0, .1, .2, .3, .4, .5, .6],
+                          "character_end_times_seconds": [.1] * 7}})
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_word_times():
+    assert word_times(list("Hi  sir."), [0, .1, .2, .3, .4, .5, .6, .7]) == [{"end": 2, "t": 0}, {"end": 8, "t": .4}]
+
+
+def test_speak_finds_voice_by_name_and_caches():
+    calls = []
+    v = Voice(Settings(elevenlabs_api_key="k", elevenlabs_speed=0.9), http=fake_http(calls))
+    out = v.speak("Hi sir.")
+    assert out["audio"] and out["words"] == [{"end": 2, "t": 0}, {"end": 7, "t": .3}]
+    v.speak("Hi sir.")
+    assert len(calls) == 2  # voice list once, speech once, then cached
+
+
+def test_not_configured():
+    v = Voice(Settings())
+    assert not v.configured
+    try:
+        v.speak("hello")
+        assert False
+    except VoiceError:
+        pass
+
+
+def test_routes():
+    settings = Settings(token=TOKEN)
+    svc = Ultron(settings, Store(), mail=FakeMail(), calendar=FakeCalendar(), weather_fn=lambda: [], news_fn=lambda: [])
+    app = create_app(settings, svc, Brain(svc))
+    h = {"Authorization": f"Bearer {TOKEN}"}
+    with TestClient(app) as c:
+        assert c.get("/hud/api/voice", headers=h).json() == {"enabled": False}
+        assert c.post("/hud/api/speak", json={"text": "hi"}, headers=h).status_code == 404
+        assert c.post("/hud/api/speak", json={"text": "hi"}).status_code == 401
+        assert c.get("/health").json()["voice"] is False
