@@ -1,5 +1,5 @@
 """The iCloud bridge: Ultron's tools as an MCP server, so the Claude app (web,
-desktop, iPhone) can use Kyler's iCloud mail, calendar and reminders.
+desktop, iPhone) can use Kyler's iCloud mail and calendar.
 
 Mounted by server.py at /mcp/<ULTRON_TOKEN>/ and added in Claude as a custom connector.
 """
@@ -16,7 +16,7 @@ from .agent import Brain
 from .services import Ultron
 
 INSTRUCTIONS = (
-    "Ultron's bridge to Kyler's iCloud mail, calendar and reminders, Spotify, college Canvas, Kyler's Obsidian notes, Kyler's Windows PC, plus Ultron's memory. "
+    "Ultron's bridge to Kyler's iCloud mail and calendar, Spotify, college Canvas, Kyler's Obsidian notes, Kyler's Windows PC, plus Ultron's memory. "
     "Call startup_brief when Kyler says hello, starts up, or asks for the brief. "
     "Tools named request_* only queue an action; it runs after Kyler approves it, either by "
     "texting 'yes <number>' or by you calling approve_action after Kyler explicitly says yes "
@@ -40,7 +40,7 @@ def create_bridge(svc: Ultron, brain: Brain) -> MCPServer:
 
     @mcp.tool(annotations=READ)
     def startup_brief() -> str:
-        """Ultron's startup brief: weather, today's schedule, reminders, important email, approvals, headlines."""
+        """Ultron's startup brief: weather, today's schedule, important email, approvals, headlines."""
         return brain.brief()
 
     @mcp.tool(annotations=READ)
@@ -89,34 +89,30 @@ def create_bridge(svc: Ultron, brain: Brain) -> MCPServer:
         return _j(svc.list_events(start, days))
 
     @mcp.tool(annotations=WRITE)
-    def add_event(title: str, start: str, end: str, notes: str = "", location: str = "", calendar: str = "") -> str:
-        """Add a tentative calendar hold. start/end are ISO datetimes in Kyler's local time."""
-        return svc.add_event(title, start, end, notes, location, calendar)
+    def add_event(
+        title: str, start: str, end: str = "", notes: str = "", location: str = "", calendar: str = "",
+        repeat: str = "", alert_minutes: int = 15, text_me: bool = False,
+    ) -> str:
+        """Add an event to Kyler's iCloud calendar now. start/end are ISO datetimes in Kyler's local
+        time (a date alone = all day; no end = 1 hour). repeat is an RRULE like FREQ=WEEKLY;BYDAY=MO.
+        alert_minutes: iPhone alert before the start (0 = at start, -1 = none). text_me: also text on
+        Telegram at the start ("remind me"). Kyler doesn't use Apple Reminders."""
+        return svc.add_event(title, start, end, notes, location, calendar, repeat, alert_minutes, text_me)
+
+    @mcp.tool(annotations=WRITE)
+    def change_event(
+        uid: str, title: str = "", start: str = "", end: str = "", location: str = "", notes: str = "",
+        occurrence_start: str = "",
+    ) -> str:
+        """Move, rename or change an event (empty fields stay). Ultron's own events change now;
+        events Kyler made queue an approval. For a repeating event pass occurrence_start (that
+        occurrence's start from list_events); the whole series moves."""
+        return svc.change_event(uid, title, start, end, location, notes, occurrence_start)
 
     @mcp.tool(annotations=WRITE)
     def request_delete_event(uid: str, title: str = "") -> str:
         """Queue deleting a calendar event; happens only after approval."""
         return svc.delete_event(uid, title)
-
-    @mcp.tool(annotations=READ)
-    def list_reminders(include_completed: bool = False) -> str:
-        """List Apple Reminders."""
-        return _j(svc.list_reminders(include_completed))
-
-    @mcp.tool(annotations=WRITE)
-    def add_reminder(title: str, due: str = "", notes: str = "", list_name: str = "") -> str:
-        """Add an Apple Reminder; due is an optional ISO date or datetime."""
-        return svc.add_reminder(title, due, notes, list_name)
-
-    @mcp.tool(annotations=WRITE)
-    def complete_reminder(uid: str) -> str:
-        """Mark a reminder done."""
-        return svc.complete_reminder(uid)
-
-    @mcp.tool(annotations=WRITE)
-    def request_delete_reminder(uid: str, title: str = "") -> str:
-        """Queue deleting a reminder; happens only after approval."""
-        return svc.delete_reminder(uid, title)
 
     @mcp.tool(annotations=WRITE)
     def remember(topic: str, fact: str) -> str:

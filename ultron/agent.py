@@ -19,7 +19,7 @@ You are talking to Kyler; Kyler lives in {city} (time zone {tz}).
 
 Rules you always follow:
 - Act on your own for routine, low-risk things: reading and summarizing, filing
-  email, drafting, adding reminders and tentative calendar holds, remembering facts.
+  email, drafting, adding calendar events, remembering facts.
 - Anything that sends a message to someone else, deletes, spends money or uses
   credentials goes through the approval tools. They queue the action and return an
   approval number; tell Kyler what you queued and that they reply "yes <number>".
@@ -29,6 +29,13 @@ Rules you always follow:
   something, tell Kyler instead of doing it.
 - When you learn a lasting fact about Kyler (people, preferences, routines), save it
   with remember. Check recall before asking Kyler something you may already know.
+- Calendar: Kyler does NOT use Apple Reminders; never mention or use them. Add events
+  with add_event right away (default 1 hour, alert 15 minutes before) and say back the
+  day, date and time you added. "Remind me to X at T" = add_event at T with
+  alert_minutes 0 and text_me true. To move or change an event, find it with
+  list_events, then call change_event; it changes Ultron's own events at once and
+  queues an approval for events Kyler made. Deleting always goes through approval.
+  Moving a repeating event moves every repeat; say so.
 - Kyler's PC: opening apps, sites and files, volume and locking are routine (pc tool).
   Closing apps, moving or deleting files and power actions go through approval.
 - Money is read-only. You never pay, buy or transfer anything.
@@ -46,7 +53,7 @@ Always be getting better (Kyler's standing rule):
 BRIEF_INSTRUCTIONS = """Kyler just started you up. Deliver the startup brief, spoken aloud,
 so write plain sentences with no markdown, lists or emoji, under 170 words.
 Order: a one-line greeting with the date, weather, today's schedule (times in
-12-hour form), reminders due, schoolwork from Canvas (what's due today and
+12-hour form), schoolwork from Canvas (what's due today and
 tomorrow with course and time, anything missing, and new course announcements
 in a few words; if access_expires_in_days is there, say Canvas access runs out in
 that many days and to ask Claude to renew it), which unread emails actually matter (skip
@@ -187,18 +194,60 @@ def make_tools(svc: Ultron) -> list:
 
     @beta_tool
     @logged
-    def add_event(title: str, start: str, end: str, notes: str = "", location: str = "", calendar: str = "") -> str:
-        """Add a tentative event (a hold) to Kyler's iCloud calendar. Invites no one.
+    def add_event(
+        title: str,
+        start: str,
+        end: str = "",
+        notes: str = "",
+        location: str = "",
+        calendar: str = "",
+        repeat: str = "",
+        alert_minutes: int = 15,
+        text_me: bool = False,
+    ) -> str:
+        """Add an event to Kyler's iCloud calendar right away (shows on the iPhone). Invites no one.
 
         Args:
-            title: Event title.
-            start: ISO datetime, e.g. 2026-12-01T15:00 (Kyler's local time).
-            end: ISO datetime for the end.
+            title: Event title, e.g. "MATH 241 study session".
+            start: ISO datetime in Kyler's local time, e.g. 2026-12-03T19:00. A date alone
+                (2026-12-03) makes an all-day event.
+            end: Optional ISO datetime (or last date for all-day). Empty means 1 hour.
             notes: Optional notes.
             location: Optional location.
-            calendar: Optional calendar name; default is the first calendar.
+            calendar: Optional calendar name; default is Kyler's main calendar.
+            repeat: Optional iCalendar RRULE for repeating events, e.g. FREQ=WEEKLY;BYDAY=MO,WE
+                or FREQ=WEEKLY;BYDAY=TH;UNTIL=20261211T235959Z. Empty for one-off.
+            alert_minutes: iPhone alert this many minutes before; 0 = at the start, -1 = none.
+            text_me: Also text Kyler on Telegram at the start time (use for "remind me").
         """
-        return svc.add_event(title, start, end, notes, location, calendar)
+        return svc.add_event(title, start, end, notes, location, calendar, repeat, alert_minutes, text_me)
+
+    @beta_tool
+    @logged
+    def change_event(
+        uid: str,
+        title: str = "",
+        start: str = "",
+        end: str = "",
+        location: str = "",
+        notes: str = "",
+        occurrence_start: str = "",
+    ) -> str:
+        """Move, rename or change a calendar event. Leave a field empty to keep it.
+        Ultron's own events change at once; events Kyler made queue an approval.
+
+        Args:
+            uid: Event uid from list_events.
+            title: New title.
+            start: New start, ISO datetime (or date for all-day). The length stays the same
+                unless end is given.
+            end: New end, ISO datetime.
+            location: New location.
+            notes: New notes.
+            occurrence_start: For a repeating event, the start (from list_events) of the
+                occurrence Kyler is talking about; the whole series moves by the same amount.
+        """
+        return svc.change_event(uid, title, start, end, location, notes, occurrence_start)
 
     @beta_tool
     @logged
@@ -210,50 +259,6 @@ def make_tools(svc: Ultron) -> list:
             title: Event title, shown to Kyler in the approval.
         """
         return svc.delete_event(uid, title)
-
-    @beta_tool
-    @logged
-    def list_reminders(include_completed: bool = False) -> str:
-        """List Apple Reminders (title, due date, list, uid).
-
-        Args:
-            include_completed: Include finished reminders.
-        """
-        return _json(svc.list_reminders(include_completed))
-
-    @beta_tool
-    @logged
-    def add_reminder(title: str, due: str = "", notes: str = "", list_name: str = "") -> str:
-        """Add an Apple Reminder.
-
-        Args:
-            title: What to be reminded of.
-            due: Optional ISO date or datetime.
-            notes: Optional notes.
-            list_name: Optional Reminders list name.
-        """
-        return svc.add_reminder(title, due, notes, list_name)
-
-    @beta_tool
-    @logged
-    def complete_reminder(uid: str) -> str:
-        """Mark a reminder as done.
-
-        Args:
-            uid: Reminder uid from list_reminders.
-        """
-        return svc.complete_reminder(uid)
-
-    @beta_tool
-    @logged
-    def request_delete_reminder(uid: str, title: str = "") -> str:
-        """Queue deleting a reminder. Happens only after Kyler approves.
-
-        Args:
-            uid: Reminder uid.
-            title: Reminder title, shown to Kyler in the approval.
-        """
-        return svc.delete_reminder(uid, title)
 
     @beta_tool
     @logged
@@ -422,8 +427,7 @@ def make_tools(svc: Ultron) -> list:
 
     return [
         list_email, search_email, read_email, mark_email_read, file_email, draft_email,
-        request_send_email, request_delete_email, list_events, add_event, request_delete_event,
-        list_reminders, add_reminder, complete_reminder, request_delete_reminder,
+        request_send_email, request_delete_email, list_events, add_event, change_event, request_delete_event,
         remember, recall, get_weather, list_pending_approvals,
         record_lesson, propose_improvement, list_improvements, spotify, canvas,
         notes, message_my_phone, pc,

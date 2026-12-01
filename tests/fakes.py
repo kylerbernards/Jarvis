@@ -47,6 +47,8 @@ class FakeCalendar:
         ]
         self.todos = [{"uid": "t1", "title": "Pay rent", "due": "2026-11-30", "completed": False}]
         self.deleted = []
+        self.added = []
+        self.updated = []
 
     def events(self, start, end):
         return list(self.events_list)
@@ -57,9 +59,23 @@ class FakeCalendar:
     def reminders(self, include_completed=False):
         return list(self.todos)
 
-    def add_event(self, title, start, end, notes="", location="", calendar=None, tentative=True):
-        self.events_list.append({"uid": "new", "title": title})
-        return "new"
+    def add_event(self, title, start, end, notes="", location="", calendar=None, tentative=False,
+                  repeat="", alert_minutes=None, text_me=False):
+        self.added.append(dict(title=title, start=start, end=end, tentative=tentative, repeat=repeat,
+                               alert_minutes=alert_minutes, text_me=text_me))
+        self.events_list.append({"uid": "new@ultron", "title": title, "made_by_ultron": True,
+                                 "start": start.isoformat(), "end": end.isoformat(), "all_day": False})
+        return "new@ultron"
+
+    def get_event(self, uid):
+        for e in self.events_list:
+            if e["uid"] == uid:
+                return dict(e, calendar="Home")
+        raise ValueError(f"No event with id {uid}")
+
+    def update_event(self, uid, title=None, notes=None, location=None, shift=None, duration=None):
+        self.get_event(uid)
+        self.updated.append((uid, dict(title=title, notes=notes, location=location, shift=shift, duration=duration)))
 
     def add_reminder(self, title, due=None, notes="", list_name=None):
         return "t-new"
