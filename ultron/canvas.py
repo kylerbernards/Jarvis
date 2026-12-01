@@ -162,10 +162,12 @@ class Canvas:
         return {c["id"]: c["name"] for c in self.courses()}
 
     def _match_course(self, name: str) -> dict | None:
-        name = name.strip().lower()
+        name = name.strip().lower().removeprefix("canvas:c:")
         if not name:
             return None
         for c in self.courses():
+            if name == str(c.get("id")):
+                return c
             if name in c["name"].lower() or name in c["code"].lower():
                 return c
         return None
@@ -277,6 +279,44 @@ class Canvas:
         out.sort(key=lambda a: a["posted"] or "", reverse=True)
         return out
 
+    # --- course content (read-only): modules, pages, file names --------------------------
+    def _need_course(self, course: str) -> dict:
+        match = self._match_course(course)
+        if not match:
+            raise CanvasError(f"No current course matches '{course}'. Say which course (name, code or id).")
+        return match
+
+    def modules(self, course: str) -> list[dict]:
+        c = self._need_course(course)
+        raw = self._get(f"/courses/{c['id']}/modules", [("include[]", "items"), ("per_page", "50")])
+        return [{"course": c["name"], "module": m.get("name", ""),
+                 "items": [{"title": i.get("title", ""), "type": i.get("type", ""), "url": i.get("html_url", "")}
+                           for i in m.get("items") or []]} for m in raw]
+
+    def pages(self, course: str) -> list[dict]:
+        c = self._need_course(course)
+        raw = self._get(f"/courses/{c['id']}/pages", [("per_page", "100"), ("sort", "title")])
+        return [{"course": c["name"], "title": p.get("title", ""), "slug": p.get("url", "")}
+                for p in raw if p.get("published", True)]
+
+    def page(self, course: str, title: str, limit: int = 6000) -> dict:
+        c = self._need_course(course)
+        want = title.strip().lower()
+        if not want:
+            raise CanvasError("Which page? Give its title (use pages to list them).")
+        hits = [p for p in self.pages(course) if want == p["title"].lower() or want == p["slug"].lower()]
+        hits = hits or [p for p in self.pages(course) if want in p["title"].lower()]
+        if not hits:
+            raise CanvasError(f"No page titled '{title}' in {c['name']}.")
+        data = self._get(f"/courses/{c['id']}/pages/{hits[0]['slug']}")
+        return {"course": c["name"], "title": data.get("title", ""), "text": _plain(data.get("body", ""), limit)}
+
+    def files(self, course: str) -> list[dict]:
+        c = self._need_course(course)
+        raw = self._get(f"/courses/{c['id']}/files", [("per_page", "100")])
+        return [{"course": c["name"], "name": f.get("display_name", ""), "type": f.get("content-type", ""),
+                 "url": f.get("url", "") and f.get("html_url", "")} for f in raw if not f.get("locked")]
+
     # --- the morning brief ------------------------------------------------------------
     def brief(self, today: date | None = None) -> dict:
         """What's due today and tomorrow, anything missing, and new announcements since yesterday."""
@@ -297,7 +337,7 @@ class Canvas:
         return out
 
     # --- one entry point for the voice brain and connector ------------------------------
-    def ask(self, what: str, course: str = "", days: int = 0) -> str:
+    def ask(self, what: str, course: str = "", days: int = 0, item: str = "") -> str:
         """Plain-text answers; errors become sentences so tools never crash."""
         import json
 
@@ -324,6 +364,15 @@ class Canvas:
                 return json.dumps(items, ensure_ascii=False) if items else "No new announcements."
             if w == "courses":
                 return json.dumps(self.courses(), ensure_ascii=False)
-            return "Unknown Canvas request. Use upcoming, missing, grades, recent_grades, announcements or courses."
+            if w == "modules":
+                return json.dumps(self.modules(course), ensure_ascii=False)
+            if w == "pages":
+                return json.dumps(self.pages(course), ensure_ascii=False)
+            if w == "page":
+                return json.dumps(self.page(course, item), ensure_ascii=False)
+            if w == "files":
+                return json.dumps(self.files(course), ensure_ascii=False)
+            return ("Unknown Canvas request. Use upcoming, missing, grades, recent_grades, announcements, courses, "
+                    "modules, pages, page or files.")
         except CanvasError as exc:
             return str(exc)

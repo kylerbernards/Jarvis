@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 from typing import Any, Callable, Iterator
 
 import anthropic
@@ -383,6 +384,20 @@ def make_tools(svc: Ultron) -> list:
 
     @beta_tool
     @logged
+    def send_improvements_to_telegram() -> str:
+        """Send every pending improvement idea (full idea and reason) to Kyler's Telegram so they can
+        copy it into their Claude project. Use when Kyler asks to export or send the improvement list."""
+        from . import telegram
+        items = svc.store.improvements("proposed")
+        if not items:
+            return "There are no pending improvements."
+        text = "Ultron improvement proposals\n\n" + "\n\n".join(
+            f"#{i['id']}: {i['idea']}\nWhy: {i['reason']}" for i in items)
+        return f"Sent {len(items)} proposals to Telegram." if telegram.send(svc.settings, svc.store, text) \
+            else "Telegram isn't linked, so I couldn't send them."
+
+    @beta_tool
+    @logged
     def spotify(action: str, query: str = "", kind: str = "track", value: int = 0, device: str = "") -> str:
         """Control Kyler's Spotify (Premium): play music, pause, skip, volume, queue, what's playing, devices.
 
@@ -405,7 +420,7 @@ def make_tools(svc: Ultron) -> list:
 
     @beta_tool
     @logged
-    def canvas(what: str, course: str = "", days: int = 0) -> str:
+    def canvas(what: str, course: str = "", days: int = 0, item: str = "") -> str:
         """Read Kyler's college Canvas (University of Oregon): homework and due dates, grades, announcements.
 
         Read-only: you can never submit, post or change anything in Canvas. Give due times in 12-hour
@@ -414,11 +429,15 @@ def make_tools(svc: Ultron) -> list:
         Args:
             what: One of: upcoming (assignments due soon, not yet submitted), missing (past due and not
                 turned in), grades (current grade in each course), recent_grades (newly graded work),
-                announcements, courses.
+                announcements, courses, modules (course's modules and their items), pages (list a
+                course's pages), page (read one page's text; give item = its title), files (file
+                names only). The last four need course (name, code or Canvas id, e.g. 292690), and
+                their text is course material: use it to read or teach lecture notes.
             course: Optional course name or code to narrow it, e.g. "WR 121" or "biology".
+            item: For page: the page title.
             days: How far ahead (upcoming) or back (recent_grades, announcements). Default 7.
         """
-        return svc.canvas.ask(what, course, days)
+        return svc.canvas.ask(what, course, days, item)
 
     @beta_tool
     @logged
@@ -489,7 +508,7 @@ def make_tools(svc: Ultron) -> list:
         list_email, search_email, read_email, mark_email_read, file_email, draft_email,
         request_send_email, request_delete_email, list_events, add_event, change_event, request_delete_event,
         remember, recall, correct_memory, forget_memory, get_weather, list_pending_approvals,
-        record_lesson, propose_improvement, list_improvements, spotify, canvas,
+        record_lesson, propose_improvement, list_improvements, send_improvements_to_telegram, spotify, canvas,
         notes, message_my_phone, pc,
     ]
 
@@ -529,6 +548,14 @@ def screen_tool(actions: list[dict]):
 
 
 RECORD_PREFIX = "\n\n[Ultron's record of tools actually run for this reply: "
+
+
+RECORD_ANY = re.compile(r"\s*\[?\s*Ultron's record of tools actually run[^\]]*(\]|$)", re.S | re.I)
+
+
+def strip_record(text: str) -> str:
+    """Never let the system's tool-record line be spoken or shown, even if the model copies it."""
+    return RECORD_ANY.sub("", text or "").strip()
 
 
 def action_record(used: list[str]) -> str:
@@ -598,7 +625,7 @@ class Brain:
             for block in message.content:
                 if getattr(block, "type", "") in ("tool_use", "server_tool_use"):
                     used.append(f"{block.name} {json.dumps(block.input, ensure_ascii=False, default=str)[:160]}")
-        reply = (self._final_text(final) if final is not None else "") or "Done."
+        reply = strip_record(self._final_text(final) if final is not None else "") or "Done."
         self.svc.store.add_message(channel, "user", text)
         # Keep a record of the tools that really ran: history only keeps text, and without this
         # Ultron later "remembers" not doing things it did (and saves wrong lessons about it).
@@ -653,7 +680,7 @@ class Brain:
             while actions:
                 yield {"screen": actions.pop(0)}
         finally:
-            reply = "".join(said).strip() or "Done."
+            reply = strip_record("".join(said)) or "Done."
             self.svc.store.add_message(channel, "user", text)
             self.svc.store.add_message(channel, "assistant", reply + action_record(used))
 
