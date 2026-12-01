@@ -23,6 +23,8 @@ MAIL_TTL = 600      # email contacts don't need to be fresher than 10 minutes
 SPOTIFY_TTL = 180
 PC_TTL = 1800       # file names on the PC change slowly
 PC_MAX_NODES = 150
+PC_PER_FOLDER = 30   # one busy folder (Downloads) shouldn't crowd out the rest of the map
+PC_SKIP = re.compile(r"\.(exe|msi|tmp|crdownload|part|lnk|ini)$|^~\$|^desktop\.ini$", re.I)  # installers and temp files aren't "your stuff"
 AUTOMATED = re.compile(r"no-?reply|do-?not-?reply|notifications?@|mailer-daemon|newsletter|marketing|"
                        r"^(info|news|alerts?|support|hello|team|billing|receipts?|updates?)@", re.I)
 GROK = re.compile(r"\bgrok\b|x\.ai\b", re.I)
@@ -349,7 +351,8 @@ def _pc_files(svc: Any, g: dict, data: dict) -> None:
     for top in pc["folders"]:
         name = top.get("name") or "Folder"
         tid = f"pc:{name}"
-        items = top.get("items") or []
+        items = [i for i in (top.get("items") or []) if i.get("dir") or not PC_SKIP.search(str(i.get("name", "")))]
+        items = sorted(items, key=lambda i: (not i.get("dir"),))[:PC_PER_FOLDER]  # folders first
         g["nodes"].append({"id": tid, "label": name, "kind": "pcfolder", "hub": True, "folder": "PC files",
                            "text": f"{name} on your PC has {len(items)} item{'s' if len(items) != 1 else ''} at the top level."})
         g["links"].append({"source": hub, "target": tid})
@@ -370,7 +373,7 @@ def _pc_files(svc: Any, g: dict, data: dict) -> None:
             for k in kids:
                 if made >= PC_MAX_NODES:
                     return
-                if not _squash(k.get("name", "")):
+                if not _squash(k.get("name", "")) or (not k.get("dir") and PC_SKIP.search(str(k.get("name", "")))):
                     continue
                 kid_id = f"{iid}/{k.get('name')}"
                 made += 1
