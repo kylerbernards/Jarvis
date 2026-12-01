@@ -188,42 +188,6 @@ def screen_size() -> tuple[int, int]:
     return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
 
 
-def make_borderless(wait: float = 10.0) -> bool:
-    """TEST: cover the whole screen with Ultron's window without Edge's full-screen mode (which slides
-    into place and shows an "exit full screen" message): take off the title bar and set the size directly."""
-    if sys.platform != "win32":
-        return False
-    import ctypes
-    from ctypes import wintypes
-
-    user32 = ctypes.windll.user32
-    found: list[int] = []
-
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    def each(hwnd, _):
-        if _is_ultron_window(hwnd):
-            found.append(hwnd)
-            return False
-        return True
-
-    deadline = time.monotonic() + wait
-    while time.monotonic() < deadline:
-        found.clear()
-        user32.EnumWindows(each, 0)
-        if found:
-            hwnd = found[0]
-            w, h = screen_size()
-            user32.GetWindowLongW.restype = ctypes.c_long
-            style = user32.GetWindowLongW(hwnd, -16)
-            user32.SetWindowLongW(hwnd, -16, style & ~(0x00C00000 | 0x00040000))  # no caption, no resize border
-            user32.SetWindowPos(hwnd, 0, 0, 0, w, h, 0x0020 | 0x0040)  # FRAMECHANGED | SHOWWINDOW
-            LOG.info("Test: made Ultron's window borderless at %dx%d", w, h)
-            return True
-        time.sleep(0.05)
-    LOG.warning("Test: Ultron's window didn't appear")
-    return False
-
-
 def _is_ultron_window(hwnd, title: str = "Ultron") -> bool:
     """A real, on-screen Edge window showing Ultron (not a closed one Edge keeps hidden in the background)."""
     import ctypes
@@ -396,7 +360,7 @@ def open_interface_test(cfg: configparser.SectionProxy, edge: str) -> None:
         si = subprocess.STARTUPINFO()
         si.dwFlags |= 1  # STARTF_USESHOWWINDOW
         si.wShowWindow = 0  # SW_HIDE
-        subprocess.Popen(interface_command(cfg, edge, "?live"), startupinfo=si)
+        subprocess.Popen(interface_command(cfg, edge, "?live&wait&fade=1.0"), startupinfo=si)
         t0 = time.monotonic()
         while not state["booted"] and time.monotonic() - t0 < 20:
             for hwnd in _edge_windows() - before:
@@ -422,8 +386,8 @@ def open_interface_test(cfg: configparser.SectionProxy, edge: str) -> None:
         user32.keybd_event(0x12, 0, 2, 0)
         user32.ShowWindow(hwnd, 5)  # SW_SHOW
         user32.BringWindowToTop(hwnd)
-        user32.SetForegroundWindow(hwnd)
-        LOG.info("Test: showed the interface")
+        ok = bool(user32.SetForegroundWindow(hwnd))
+        LOG.info("Test: showed the interface (%s)", "in front" if ok else "could not bring it to the front")
     if overlay:
         time.sleep(0.3)
         overlay.kill()
