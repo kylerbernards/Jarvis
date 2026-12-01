@@ -78,6 +78,12 @@ def test_smooth_hand_over_from_start_up_to_interface():
     assert "si.wShowWindow = 0  # SW_HIDE" in src
     assert "time.sleep(0.3)  # the interface is white too, so swap while both are white" in src
     assert "\nSMOOTH_START_UP = True" in src  # Kyler's own start-up uses the smooth flow
+    # no white blink as the dial appears: the dial shows once drawn, then Edge opens, see-through until shown
+    assert 'extra=("--fade-in",), on_drawn=drawn)' in src and "drawn.wait(4)" in src
+    assert "user32.SetLayeredWindowAttributes(hwnd, 0, 0, 2)" in src
+    assert "at = int((ready_at + DIAL_SECONDS) * 1000)" in src
+    overlay = (ROOT / "launcher" / "boot_overlay.py").read_text()
+    assert "form.Location = Point(-32000, -32000)" in overlay and "form.Location = Point(0, 0)" in overlay
 
 
 def test_start_up_dial_is_really_see_through():
