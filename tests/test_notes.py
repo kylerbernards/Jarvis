@@ -505,3 +505,22 @@ def test_second_galaxy_request_does_not_rebuild_the_graph(tmp_path):
         a = c.get("/hud/api/brain", headers=h).json()
         b = c.get("/hud/api/brain", headers=h).json()
     assert a == b and len(calls) == 1
+
+
+def test_opening_the_interface_warms_the_galaxy(tmp_path):
+    import time
+    settings, svc = make(tmp_path)
+    svc.notes.ensure()
+    calls = []
+    real = svc.brain_graph
+    svc.brain_graph = lambda: (calls.append(1), real())[1]
+    with TestClient(create_app(settings, svc, Brain(svc))) as c:
+        c.get("/hud")
+        for _ in range(50):
+            if calls:
+                break
+            time.sleep(0.1)
+        time.sleep(0.3)
+        h = {"Authorization": f"Bearer {TOKEN}"}
+        c.get("/hud/api/brain", headers=h)
+    assert len(calls) == 1  # built when the page loaded, then served from the cache

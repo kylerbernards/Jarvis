@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import re
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -142,8 +143,28 @@ def build_hud_router(brain: Brain, require_token: Callable, voice: Voice | None 
     def root() -> RedirectResponse:
         return RedirectResponse("/hud")
 
+    brain_cache: dict[str, Any] = {}
+
+    def warm_brain() -> None:
+        """Builds the galaxy graph in the background so the first 'show me my galaxy' / Ctrl+G opens at once."""
+        if brain_cache.get("busy") or time.time() - brain_cache.get("at", 0) < 90:
+            return
+        brain_cache["busy"] = True
+
+        def work() -> None:
+            try:
+                brain_cache["graph"] = svc.brain_graph()
+                brain_cache["at"] = time.time()
+            except Exception:
+                pass
+            finally:
+                brain_cache["busy"] = False
+
+        threading.Thread(target=work, daemon=True).start()
+
     @router.get("/hud", include_in_schema=False)
     def hud_page() -> FileResponse:
+        warm_brain()  # the interface is loading: get the galaxy ready now
         return FileResponse(HUD_DIR / "app.html", media_type="text/html", headers=NO_CACHE)
 
     panels_cache: dict[str, Any] = {"at": 0.0, "data": None}
@@ -218,8 +239,6 @@ def build_hud_router(brain: Brain, require_token: Callable, voice: Voice | None 
         text = await asyncio.to_thread(svc.complete_reminder, uid)
         cache["data"] = None
         return {"text": text}
-
-    brain_cache: dict[str, Any] = {}
 
     # ---- "show me my brain": Kyler's Obsidian notes as a graph -------------------------
     @router.get("/hud/api/brain", dependencies=[Depends(require_token)])
