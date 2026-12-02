@@ -65,3 +65,45 @@ def parse_report(subject: str, body: str, date: str) -> dict | None:
         notes.append("sim only, no broker order")
     return {"ts": ts, "bot": bot, "asset": asset, "side": side, "size": m.group("size") or "",
             "price": m.group("price").replace(",", ""), "result": result, "note": "; ".join(notes)}
+
+
+CHART_COLORS = ("#7fd6ff", "#ff7ad9", "#ffa94d", "#b58cff", "#4be0a0", "#ffd24a")
+_USD = re.compile(r"([-+]?)\s*\$\s*([\d,]+(?:\.\d+)?)")
+_PTS = re.compile(r"([-+]?[\d.]+)\s*pts", re.I)
+_RNG = re.compile(r"rng\s*([\d.]+)", re.I)
+_BAL = re.compile(r"balance\s*\$([\d,]+(?:\.\d+)?)", re.I)
+
+
+def chart_data(rows: list[dict]) -> dict:
+    """Saved trades -> one profit line per market for the trades chart (read-only; no trading happens here).
+
+    Each market (asset) gets a steady colour by when it first traded, so a market's colour never changes
+    when another market is added. rng is the market's price range in points that the bot reported.
+    """
+    markets: dict[str, dict] = {}
+    balance, last_asset = None, {}
+    for r in sorted(rows, key=lambda x: (x.get("ts") or "", x.get("id") or 0)):
+        try:
+            t = int(datetime.fromisoformat(r["ts"]).timestamp() * 1000)
+        except (KeyError, TypeError, ValueError):
+            continue  # no time, nothing to place on a time axis
+        # a flatten report may not repeat the market: it belongs to the one that bot was just trading
+        name = (r.get("asset") or "").upper() or last_asset.get(r.get("bot", ""), "Other")
+        last_asset[r.get("bot", "")] = name
+        m = markets.setdefault(name, {"id": name.lower(), "name": name, "bot": r.get("bot", ""), "trades": []})
+        res, note = r.get("result") or "", r.get("note") or ""
+        usd, pts = _USD.search(res), _PTS.search(res)
+        pl = 0.0
+        if usd:
+            pl = float(usd.group(2).replace(",", "")) * (-1 if usd.group(1) == "-" else 1)
+        rng, bal = _RNG.search(note), _BAL.search(note)
+        if bal:
+            balance = float(bal.group(1).replace(",", ""))
+        m["trades"].append({"t": t, "side": (r.get("side") or "").upper(), "price": float(r["price"]) if r.get("price") else None,
+                            "pl": pl, "pts": float(pts.group(1)) if pts else None,
+                            "rng": float(rng.group(1)) if rng else None, "bot": r.get("bot", "")})
+    out = list(markets.values())
+    out.sort(key=lambda m: m["trades"][0]["t"])
+    for i, m in enumerate(out):
+        m["color"] = CHART_COLORS[i % len(CHART_COLORS)]
+    return {"markets": out, "balance": balance, "limit": 15}
