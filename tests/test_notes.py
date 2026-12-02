@@ -480,3 +480,28 @@ def test_trading_system_orbits_in_the_galaxy_script():
     out = json.loads(subprocess.run([node, "-e", js], capture_output=True, text=True, check=True).stdout)
     assert out["sun"] and out["planet"] and out["moon"] and out["rings"] == 4
     assert all(abs(a - b) < 1e-6 for a, b in zip(out["r0"], out["r1"]))
+
+
+def test_galaxy_opens_fast_from_a_cached_graph_and_keeps_its_announcement_short(tmp_path):
+    """2026-12-02: 'show me my galaxy' waited on every slow source each time, then read out stats nobody asked for."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "ultron"
+    routes = (root / "hud_routes.py").read_text(encoding="utf-8")
+    block = routes.split('@router.get("/hud/api/brain", ')[1].split("# ---- ")[0]
+    assert "brain_cache" in block and "> 90" in block and "asyncio.create_task(refresh())" in block
+    js = (root / "hud" / "brain.js").read_text(encoding="utf-8")
+    assert 'say(notes ? "Here\'s your galaxy."' in js
+    assert 'api("/hud/api/brain")' in (root / "hud" / "app.html").read_text(encoding="utf-8")
+
+
+def test_second_galaxy_request_does_not_rebuild_the_graph(tmp_path):
+    settings, svc = make(tmp_path)
+    svc.notes.ensure()
+    calls = []
+    real = svc.brain_graph
+    svc.brain_graph = lambda: (calls.append(1), real())[1]
+    with TestClient(create_app(settings, svc, Brain(svc))) as c:
+        h = {"Authorization": f"Bearer {TOKEN}"}
+        a = c.get("/hud/api/brain", headers=h).json()
+        b = c.get("/hud/api/brain", headers=h).json()
+    assert a == b and len(calls) == 1

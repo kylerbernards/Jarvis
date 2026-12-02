@@ -1972,7 +1972,7 @@ window.__hud = { speak: (text, onIdx, run) => speakPiece(text, onIdx || (() => {
 setPalette("nova");
 function online() { const t = greeting() + ". All systems are online. What can I help you with, sir?"; speakPiece(t, (i) => caption(t, i), runId).then(async () => { speaking = false; setState("Listening");
   if (!vp && !new URLSearchParams(location.search).has("novid")) await enroll(); else startEar(); listen(); }); }
-window.__online = () => { if (!getKey() || !$("lock").hidden) return; online(); };
+window.__online = () => { if (!getKey() || !$("lock").hidden) return; online(); setTimeout(() => { try { api("/hud/api/brain").catch(() => {}); } catch {} }, 4000); };   // warms the galaxy so it opens fast
 
 function weekDays(w) {
   const out = []; for (let i = 0; i < 7; i++) { const date = new Date(Date.now() + i * 864e5); out.push({ date, key: ymd.format(date), events: [] }); }
