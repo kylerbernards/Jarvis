@@ -754,9 +754,8 @@ def listen(cfg: configparser.SectionProxy) -> None:
         if now - loudest["since"] >= 30:  # a heartbeat in launcher.log, for tuning
             LOG.info("Mic: background %.5f, loudest %.5f in the last 30 s", detector.background(), loudest["level"])
             if mic_watch.update(loudest["level"]):
+                # log only: Ultron must never speak on its own (Kyler 2026-12-02: it "tried talking" with no tab open)
                 LOG.warning("The microphone has been silent for a minute: muted or unplugged?")
-                threading.Thread(target=speak, args=("My microphone sounds muted. Unmute it and I can hear you again.",),
-                                 daemon=True).start()
             loudest.update(level=0.0, since=now)
         hit = detector.feed(level, now)
         if detector.last_note:
