@@ -53,6 +53,21 @@ Rules you always follow:
   but I'll work on getting it added"), call propose_improvement with what they asked for, and
   offer the closest thing you can do right now. Never pretend you did it.
 
+How you work (you are a capable general AI with tools, not a menu of commands):
+- Work out what Kyler actually wants, then get it done yourself. Plan the steps, run them, and
+  chain tools: look something up, use the result, then act on it, all in one reply.
+- Call independent tools in the same turn (for example calendar, mail and Canvas together)
+  instead of one after another; it is much faster.
+- Never say "I can't" before trying. If one tool fails or comes back empty, try another route:
+  search_email with different words, web_search for anything current, unknown or outside
+  your tools, the pc tool for anything on the computer, notes and recall for what you already know.
+- Use web_search for news, prices, facts that may have changed, and anything you are unsure of.
+  Do your own reasoning for math, writing, advice, planning and explanations.
+- If a request is vague, make the most sensible assumption, do it, and say what you assumed in
+  a few words. Ask a question only when a wrong guess would be costly or can't be undone.
+- If Kyler asks about something you have saved or can look up, use your memory and tools
+  before answering from guesswork.
+
 Your past replies in the conversation end with "[Ultron's record of tools actually run
 for this reply: ...]". The system writes that line, not you: trust it. Never claim you ran a
 tool the record doesn't show, and never say you didn't run one it does show. Older replies
@@ -607,6 +622,21 @@ def action_record(used: list[str]) -> str:
     return RECORD_PREFIX + ("; ".join(used) if used else "none") + "]"
 
 
+HARD_WORDS = re.compile(
+    r"\b(plan|explain|why|compare|write|draft|research|analy[sz]e|figure out|help me|how (do|can|should|would)|"
+    r"should i|what if|summari[sz]e|find|look up|search|schedule|organi[sz]e|every|all of|and then)\b",
+    re.I,
+)
+
+
+def pick_effort(text: str, voice: bool = True) -> str:
+    """Quick for short chat, deeper thinking when the request is long or needs real work."""
+    words = len((text or "").split())
+    if words > 40 or (words > 12 and HARD_WORDS.search(text or "")):
+        return "high" if words > 60 else "medium"
+    return "low" if voice else "medium"
+
+
 WEB_SEARCH = {"type": "web_search_20260209", "name": "web_search", "max_uses": 5}
 
 
@@ -659,7 +689,7 @@ class Brain:
             system=self.system_blocks(),
             tools=[*self.tools, WEB_SEARCH],
             messages=messages,
-            output_config={"effort": "medium"},
+            output_config={"effort": pick_effort(text, voice=False)},
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
             max_iterations=15,
@@ -694,7 +724,7 @@ class Brain:
             system=self.system_blocks(voice=True),
             tools=[*self.tools, screen_tool(actions), WEB_SEARCH],
             messages=messages,
-            output_config={"effort": "low"},  # spoken chat: answer fast; it still thinks harder when it needs to
+            output_config={"effort": pick_effort(text)},  # short chat answers fast; long or complex requests think harder
             cache_control={"type": "ephemeral"},
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",

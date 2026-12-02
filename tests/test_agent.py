@@ -188,3 +188,10 @@ def test_trades_are_remembered_once_and_raw_report_kept():
     svc.store.log_report("Junk/1", "d", "Grok bot report", "text")
     svc.store.log_report("Junk/1", "d", "Grok bot report", "text")
     assert len(svc.store._all("SELECT * FROM bot_report_log")) == 1
+
+
+def test_effort_scales_with_request():
+    from ultron.agent import pick_effort
+    assert pick_effort("what's the weather") == "low"
+    assert pick_effort("help me plan my week around my exams and then draft emails to my professors") == "medium"
+    assert pick_effort("word " * 70) == "high"
