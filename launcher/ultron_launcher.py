@@ -361,6 +361,32 @@ SMOOTH_START_UP = True  # Kyler's start-up: Edge opens hidden behind the dial (3
 
 TEST_QUERY: list[str] = []  # extra page flags, only filled during a test start (test_mode.txt)
 
+# The start-up loading sound (Kyler's design, 2026-12-02): about 6.5 s of sound while the dial loads, a tiny chime when it
+# reaches 100, quiet (peak under -6 dB) and cut off when the dial hands over. Test copy first: it only plays in a
+# test start (test_mode.txt) until Kyler approves it on the real start-up.
+START_UP_SOUND = False
+START_UP_SOUND_FILE = HERE / "startup_sound.wav"
+SOUND_THIS_START = False
+
+
+def play_start_up_sound() -> None:
+    try:
+        import winsound
+
+        winsound.PlaySound(str(START_UP_SOUND_FILE), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+        LOG.info("Start-up sound: playing")
+    except Exception as exc:
+        LOG.warning("Start-up sound unavailable: %s", exc)
+
+
+def stop_start_up_sound() -> None:
+    try:
+        import winsound
+
+        winsound.PlaySound(None, winsound.SND_PURGE)
+    except Exception:
+        pass
+
 
 def open_interface_smooth(cfg: configparser.SectionProxy, edge: str, boot_query: str = "?overlay&bootonly") -> bool:
     """The see-through dial over the desktop, then the interface (approved by Kyler 2026-11-30).
@@ -389,6 +415,8 @@ def open_interface_smooth(cfg: configparser.SectionProxy, edge: str, boot_query:
     def launch() -> None:
         ready_at = time.time()
         drawn.wait(4)  # the dial is on screen
+        if SOUND_THIS_START:
+            play_start_up_sound()
         try:
             before = _edge_windows()
             si = subprocess.STARTUPINFO()
@@ -438,6 +466,7 @@ def open_interface_smooth(cfg: configparser.SectionProxy, edge: str, boot_query:
     user32.ShowWindow(hwnd, 5)  # SW_SHOW
     user32.BringWindowToTop(hwnd)
     user32.SetForegroundWindow(hwnd)
+    stop_start_up_sound()  # the sound ends with the dial's loading
     if overlay:
         time.sleep(0.3)  # the interface is white too, so swap while both are white
         overlay.kill()
@@ -520,6 +549,8 @@ def open_interface(cfg: configparser.SectionProxy) -> None:
         if test:
             TEST_MODE.unlink()
             TEST_QUERY.append("&diag")  # test copy only: report where the dial really is
+        global SOUND_THIS_START
+        SOUND_THIS_START = START_UP_SOUND or (test and START_UP_SOUND_FILE.exists())
         smooth = SMOOTH_START_UP or test
         if (smooth and cfg.getboolean("see_through_start_up", fallback=True) and sys.platform == "win32"
                 and open_interface_smooth(cfg, edge, SOLID_DIAL)):
