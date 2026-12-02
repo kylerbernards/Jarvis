@@ -239,3 +239,10 @@ def test_start_up_loading_sound():
     launch = launcher.split("def launch()")[1].split("try:")[0]
     assert "drawn.wait(4)" in launch and "play_start_up_sound()" in launch  # starts only once the dial is on screen
     assert 'SOLID_DIAL = "?overlay&bootonly&solid&center"' in launcher  # the dial itself is unchanged
+
+
+def test_launcher_never_speaks_on_its_own():
+    """Kyler 2026-12-02: Ultron talked with no tab open. Only a clap or wake phrase the user made may be answered aloud."""
+    src = open("launcher/ultron_launcher.py", encoding="utf-8").read()
+    listen_part = src.split("def listen(")[1].split("def calibrate")[0]
+    assert "speak(" not in listen_part and "speak," not in listen_part
