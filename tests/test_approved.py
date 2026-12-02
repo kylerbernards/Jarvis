@@ -234,6 +234,7 @@ def test_start_up_loading_sound():
     assert np.max(np.abs(data)) <= 0.6  # quiet: peak at least 4 dB under full scale, so it can't clip
     assert np.max(np.abs(data[-int(0.05 * 22050):])) < 0.1  # ends quietly, no click
     launcher = (ROOT / "launcher" / "ultron_launcher.py").read_text()
+    assert "START_UP_SOUND = True" in launcher  # on for real start-ups (3 clean recorded PC runs, 2026-12-01)
     assert "winsound.SND_PURGE" in launcher and "stop_start_up_sound()  # the sound ends with the dial's loading" in launcher
     launch = launcher.split("def launch()")[1].split("try:")[0]
     assert "drawn.wait(4)" in launch and "play_start_up_sound()" in launch  # starts only once the dial is on screen

@@ -362,9 +362,9 @@ SMOOTH_START_UP = True  # Kyler's start-up: Edge opens hidden behind the dial (3
 TEST_QUERY: list[str] = []  # extra page flags, only filled during a test start (test_mode.txt)
 
 # The start-up loading sound (Kyler's design, 2026-12-02): about 6.5 s of sound while the dial loads, a tiny chime when it
-# reaches 100, quiet (peak under -6 dB) and cut off when the dial hands over. Test copy first: it only plays in a
-# test start (test_mode.txt) until Kyler approves it on the real start-up.
-START_UP_SOUND = False
+# reaches 100, quiet (peak under -6 dB) and cut off when the dial hands over. Switched on after 3 clean recorded PC
+# test starts (2026-12-01); the dial itself is untouched.
+START_UP_SOUND = True
 START_UP_SOUND_FILE = HERE / "startup_sound.wav"
 SOUND_THIS_START = False
 
