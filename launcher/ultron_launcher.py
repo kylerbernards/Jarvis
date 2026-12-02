@@ -304,6 +304,21 @@ def play_start_up_overlay(cfg: configparser.SectionProxy, on_ready=None,
     return None
 
 
+def kill_ultron_page() -> None:
+    """Stops Ultron's own Edge (the one with the UltronHUD profile), never Kyler's normal Edge.
+    A start-up that gave up left the interface running invisible: it still heard Kyler and talked (2026-12-01)."""
+    if sys.platform != "win32":
+        return
+    cmd = ("Get-CimInstance Win32_Process -Filter \"name='msedge.exe'\" | "
+           "Where-Object { $_.CommandLine -like '*UltronHUD*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-Command", cmd], timeout=20,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        LOG.info("Stopped Ultron's leftover hidden page")
+    except Exception as exc:
+        LOG.warning("Couldn't stop Ultron's leftover page: %s", exc)
+
+
 _EDGE_PIDS: dict[int, bool] = {}
 
 
@@ -346,6 +361,32 @@ SMOOTH_START_UP = True  # Kyler's start-up: Edge opens hidden behind the dial (3
 
 TEST_QUERY: list[str] = []  # extra page flags, only filled during a test start (test_mode.txt)
 
+# The start-up loading sound (Kyler's design, 2026-12-02): about 6.5 s of sound while the dial loads, a tiny chime when it
+# reaches 100, quiet (peak under -6 dB) and cut off when the dial hands over. Switched on after 3 clean recorded PC
+# test starts (2026-12-01); the dial itself is untouched.
+START_UP_SOUND = True
+START_UP_SOUND_FILE = HERE / "startup_sound.wav"
+SOUND_THIS_START = False
+
+
+def play_start_up_sound() -> None:
+    try:
+        import winsound
+
+        winsound.PlaySound(str(START_UP_SOUND_FILE), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+        LOG.info("Start-up sound: playing")
+    except Exception as exc:
+        LOG.warning("Start-up sound unavailable: %s", exc)
+
+
+def stop_start_up_sound() -> None:
+    try:
+        import winsound
+
+        winsound.PlaySound(None, winsound.SND_PURGE)
+    except Exception:
+        pass
+
 
 def open_interface_smooth(cfg: configparser.SectionProxy, edge: str, boot_query: str = "?overlay&bootonly") -> bool:
     """The see-through dial over the desktop, then the interface (approved by Kyler 2026-11-30).
@@ -374,6 +415,8 @@ def open_interface_smooth(cfg: configparser.SectionProxy, edge: str, boot_query:
     def launch() -> None:
         ready_at = time.time()
         drawn.wait(4)  # the dial is on screen
+        if SOUND_THIS_START:
+            play_start_up_sound()
         try:
             before = _edge_windows()
             si = subprocess.STARTUPINFO()
@@ -409,11 +452,12 @@ def open_interface_smooth(cfg: configparser.SectionProxy, edge: str, boot_query:
     state["done"].wait(2)
     hwnd = state["hwnd"]
     if not hwnd:
-        LOG.warning("The interface window wasn't found; bringing Ultron to the front instead")
+        LOG.warning("The interface window wasn't found; stopping the hidden page and opening it normally")
         if overlay:
             overlay.kill()
-        bring_to_front()
-        return True
+        kill_ultron_page()  # otherwise it keeps listening and talking with no window
+        time.sleep(1.0)
+        return False
     user32.keybd_event(0x12, 0, 0, 0)  # Alt tap: lets us bring a window forward
     user32.keybd_event(0x12, 0, 2, 0)
     for h in faded:  # the dial is white over everything now, so make Edge solid again underneath it
@@ -422,6 +466,7 @@ def open_interface_smooth(cfg: configparser.SectionProxy, edge: str, boot_query:
     user32.ShowWindow(hwnd, 5)  # SW_SHOW
     user32.BringWindowToTop(hwnd)
     user32.SetForegroundWindow(hwnd)
+    stop_start_up_sound()  # the sound ends with the dial's loading
     if overlay:
         time.sleep(0.3)  # the interface is white too, so swap while both are white
         overlay.kill()
@@ -438,10 +483,55 @@ def open_interface_smooth(cfg: configparser.SectionProxy, edge: str, boot_query:
     return True
 
 
+SERVER_WAIT = 60.0  # seconds to wait for the server (Railway restarts, Wi-Fi coming back) before giving up
+
+
+def wait_for_server(cfg: configparser.SectionProxy, wait: float = SERVER_WAIT, pause: float = 2.0) -> bool:
+    """True as soon as the server answers (anything below 500); retries until `wait` runs out.
+    Stops the dial from playing into a dead page when the server restarts or the PC has no internet yet."""
+    url = cfg["server_url"].rstrip("/") + "/health"
+    end = time.monotonic() + wait
+    while True:
+        try:
+            if httpx.get(url, timeout=4).status_code < 500:
+                return True
+        except Exception:
+            pass
+        if time.monotonic() >= end:
+            return False
+        time.sleep(pause)
+
+
+class MicWatch:
+    """Notices a muted or disconnected mic: dead silence (below DEAD_LEVEL) for DEAD_BEATS heartbeats in a row.
+    update() returns True once per silence, so Ultron warns Kyler a single time, and again only after the mic came back."""
+    DEAD_LEVEL = 0.0005
+    DEAD_BEATS = 2  # 2 x 30 s
+
+    def __init__(self) -> None:
+        self.quiet = 0
+        self.warned = False
+
+    def update(self, loudest: float) -> bool:
+        if loudest >= self.DEAD_LEVEL:
+            self.quiet = 0
+            self.warned = False
+            return False
+        self.quiet += 1
+        if self.quiet >= self.DEAD_BEATS and not self.warned:
+            self.warned = True
+            return True
+        return False
+
+
 def open_interface(cfg: configparser.SectionProxy) -> None:
     if ultron_window_open():  # Edge keeps running after its window closes, so look for the window itself
         LOG.info("Ultron is already open; bringing it to the front")
         bring_to_front(wait=2)
+        return
+    if not wait_for_server(cfg):
+        LOG.error("Ultron's server didn't answer for %.0f s; not opening the interface", SERVER_WAIT)
+        speak("I can't reach my server right now. Check the internet and clap again.")
         return
     edge = find_edge()
     if edge and BRAIN_TEST.exists():  # Claude's recorded check of the brain view (Kyler OK'd 2026-12-01)
@@ -459,6 +549,8 @@ def open_interface(cfg: configparser.SectionProxy) -> None:
         if test:
             TEST_MODE.unlink()
             TEST_QUERY.append("&diag")  # test copy only: report where the dial really is
+        global SOUND_THIS_START
+        SOUND_THIS_START = START_UP_SOUND or (test and START_UP_SOUND_FILE.exists())
         smooth = SMOOTH_START_UP or test
         if (smooth and cfg.getboolean("see_through_start_up", fallback=True) and sys.platform == "win32"
                 and open_interface_smooth(cfg, edge, SOLID_DIAL)):
@@ -653,6 +745,7 @@ def listen(cfg: configparser.SectionProxy) -> None:
         threading.Thread(target=start_up, args=(cfg, busy), daemon=True).start()
 
     loudest = {"level": 0.0, "since": time.monotonic()}
+    mic_watch = MicWatch()
 
     def on_audio(indata, frames, time_info, status) -> None:
         level = float(np.sqrt(np.mean(np.square(indata[:, 0]))))
@@ -660,6 +753,10 @@ def listen(cfg: configparser.SectionProxy) -> None:
         loudest["level"] = max(loudest["level"], level)
         if now - loudest["since"] >= 30:  # a heartbeat in launcher.log, for tuning
             LOG.info("Mic: background %.5f, loudest %.5f in the last 30 s", detector.background(), loudest["level"])
+            if mic_watch.update(loudest["level"]):
+                LOG.warning("The microphone has been silent for a minute: muted or unplugged?")
+                threading.Thread(target=speak, args=("My microphone sounds muted. Unmute it and I can hear you again.",),
+                                 daemon=True).start()
             loudest.update(level=0.0, since=now)
         hit = detector.feed(level, now)
         if detector.last_note:
@@ -717,6 +814,8 @@ def main() -> None:
         busy.set()
         start_up(cfg, busy)
         return
+    if not ultron_window_open():
+        kill_ultron_page()  # an invisible leftover Ultron page would keep listening and talking
     try:
         listen(cfg)
     except Exception:

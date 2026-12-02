@@ -427,3 +427,56 @@ def test_brain_graph_has_trading_system_with_profit_and_loss(tmp_path):
     Svc.store = Store()
     brain_sources._trading(Svc(), empty, {})
     assert empty["nodes"] == []
+
+
+def test_galaxy_opens_with_any_natural_wording():
+    import re, shutil, subprocess
+    from pathlib import Path
+    node = shutil.which("node")
+    if not node:
+        return
+    js = (Path(__file__).resolve().parent.parent / "ultron" / "hud" / "brain.js").read_text(encoding="utf-8")
+    line = js.split("const OPEN = ")[1].split("\n")[0].rstrip().rstrip(";")
+    probe = "const OPEN=" + line + ";process.stdout.write(JSON.stringify(process.argv.slice(1).map(x=>OPEN.test(x))))"
+    yes = ["Open up my galaxy", "open my galaxy", "pull up my galaxy", "show me the galaxy", "launch the galaxy",
+           "galaxy", "my galaxy", "hey ultron open the galaxy", "fire up my galaxy", "go to my galaxy",
+           "can you open up my galaxy for me", "show me my brain"]
+    no = ["what is the weather", "close the galaxy", "play galaxy by queen on spotify", "start playing galaxy quest"]
+    out = subprocess.run([node, "-e", probe, *yes, *no], capture_output=True, text=True, check=True).stdout
+    import json
+    assert json.loads(out) == [True] * len(yes) + [False] * len(no)
+
+
+def test_ctrl_g_opens_the_galaxy_silently():
+    """Kyler asked for a Ctrl+G shortcut (2026-12-01) for when he can't talk: opens quietly, again closes."""
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "ultron" / "hud" / "brain.js").read_text(encoding="utf-8")
+    block = js.split("// Ctrl+G opens")[1].split("window.__brain = {")[0]
+    assert '"g"' in block and "e.ctrlKey" in block and 'openBrain("show me my brain", true)' in block and "close(true)" in block
+
+
+def test_trading_system_orbits_in_the_galaxy_script():
+    """The Trading solar system keeps its planets and moons at fixed orbit distances while they move."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    import pytest
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    src = (Path(__file__).parent.parent / "ultron" / "hud" / "brain.js").read_text(encoding="utf-8")
+    code = src[src.index("  function tradingSystem()"):src.index("  function sprite(color)")]
+    js = ("const hashf=(x)=>{let h=0;for(const c of String(x))h=(h*31+c.charCodeAt(0))%10000;return h/10000};"
+          "let reduce=false,rmax=300,G;const proj=(x,y,z)=>({X:x,Y:y,d:z,k:1});" + code +
+          "const sun={id:'trading:'},bot={id:'trading:bot:a'},m=[1,2,3].map(i=>({id:'trading:'+i}));"
+          "G={byId:new Map([['trading:',sun]]),nodes:[sun,bot,...m],links:[{source:sun,target:bot},...m.map(x=>({source:bot,target:x}))]};"
+          "tradingSystem();const d=(a,b)=>Math.hypot(a.X-b.X,a.Z-b.Z);const r0=[d(bot,sun),d(m[0],bot)];"
+          "orbitTick(7000);const r1=[d(bot,sun),d(m[0],bot)];let rings=0;"
+          "drawOrbits({beginPath(){rings++},moveTo(){},lineTo(){},stroke(){}},1);"
+          "console.log(JSON.stringify({r0,r1,rings,sun:!!sun.sun,planet:!!bot.planet,moon:!!m[0].moon}));")
+    import json
+    out = json.loads(subprocess.run([node, "-e", js], capture_output=True, text=True, check=True).stdout)
+    assert out["sun"] and out["planet"] and out["moon"] and out["rings"] == 4
+    assert all(abs(a - b) < 1e-6 for a, b in zip(out["r0"], out["r1"]))

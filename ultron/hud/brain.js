@@ -7,7 +7,7 @@
   "use strict";
   const D3 = "https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js";
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const OPEN = /\b(show|open|pull up|bring up|display|let me see|take me to|go to)\b[^.?!]*\b(brain|galaxy|universe|black hole|neural map|mind ?map|knowledge graph|notes? (graph|map|web)|graph of my notes|obsidian graph)\b/i;
+  const OPEN = /\b(show|open|pull up|bring up|display|let me see|take me to|go to|launch|load|fire up|boot up|give me|view|look at|access|enter|jump to|switch to|take me|put up)\b[^.?!]*\b(brain|(?:galaxy|galaxies|galaxie)|universe|cosmos|constellations?|star ?map|stars|space view|black hole|neural map|mind ?map|knowledge graph|notes? (graph|map|web)|graph of my notes|obsidian graph)\b|^\W*(?:(?:ok(?:ay)?|hey|please|ultron|jarvis|now|and)\W+)*(?:my |the )?(?:(?:galaxy|galaxies|galaxie)|brain view|star ?map|constellations?)\b[^.?!]{0,25}[.?!]*$/i;
   const CLOSE = /\b(close( it| that| this| the brain| my brain)?|exit|hide (it|this|that|the brain|my brain)|leave|that'?s (all|enough)|i'?m (done|good)|go home|back to (normal|home|the interface))\b/i;
   const BACK = /^(ok(ay)?,? )?(go )?back\b|\bprevious( one)?\b|\bgo back\b/i;
   const ZIN = /\bzoom(ed)? in\b|\b(closer|bigger)\b/i, ZOUT = /\bzoom(ed)? out\b|\b(further|farther|smaller)\b/i;
@@ -119,7 +119,7 @@
   // Light is bent around the black hole by a WebGL ray-tracer (see FS); the stars, links and labels are drawn on top.
   const ease = (rate, dt) => reduce ? 1 : 1 - Math.pow(1 - rate, dt / 16.67);
   const V = { yaw: 0.6, pitch: 0.2, zoom: 1.15, fx: 0, fy: 0, fz: 0 }, T = { yaw: 0.6, pitch: 0.2, zoom: 1.15, fx: 0, fy: 0, fz: 0 };
-  let mom = 0, momP = 0, spin = 0.0016, Qs = 1, ema = 16.7, slowFor = 0, cool = 0, rmax = 300, DUST = [], GLOW = [], SS = [], nextSS = 0, sprites = {};
+  let fOff = null, mom = 0, momP = 0, spin = 0.0016, Qs = 1, ema = 16.7, slowFor = 0, cool = 0, rmax = 300, DUST = [], GLOW = [], SS = [], nextSS = 0, sprites = {};
   const wrapNear = (v, ref) => ref + 6.2832 * Math.round((v - ref) / 6.2832);
   const hashf = (s) => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return ((h >>> 0) % 10000) / 10000; };
   let rs = 11; const rnd = () => (rs = (rs * 16807) % 2147483647) / 2147483647;
@@ -137,12 +137,43 @@
     const rs2 = G.nodes.map(n => Math.hypot(n.x, n.y)).sort((a, b) => a - b), r97 = rs2[Math.floor(rs2.length * 0.97)] || 1, sc = Math.min(1.1, 380 / Math.max(1, r97));   // keep the galaxy a sensible size however spread the map is
     for (const n of G.nodes) { const r = Math.hypot(n.x, n.y) * sc, a = Math.atan2(n.y, n.x), rr = 140 + r * 1.2;
       n.X = Math.cos(a) * rr; n.Z = Math.sin(a) * rr; n.Y = (hashf(n.id) - 0.5) * (30 + r * 0.06); rmax = Math.max(rmax, rr); }
+    tradingSystem();
     rs = 11; DUST = []; GLOW = [];
     const cols = ["#ffffff", "#cfe0ff", "#a9c4ff", "#ffe2c4", "#ffc79a", "#ff9f80"], arms = 4, ext = rmax * 1.25;
     for (let i = 0; i < 1800; i++) { const r = 60 + Math.pow(rnd(), 0.75) * ext, a = (i % arms) * Math.PI * 2 / arms + r * 0.0105 + (rnd() - 0.5) * (0.5 + r * 0.0016);
       DUST.push({ x: Math.cos(a) * r, z: Math.sin(a) * r, y: (rnd() - 0.5) * (24 + r * 0.07), b: 0.2 + rnd() * 0.7, s: rnd() < 0.06 ? 2.2 : 1.2, c: cols[Math.floor(Math.pow(rnd(), 1.4) * cols.length)] }); }
     for (let i = 0; i < 60; i++) { const r = 70 + rnd() * ext, a = (i % arms) * Math.PI * 2 / arms + r * 0.0105 + (rnd() - 0.5) * 0.35;
       GLOW.push({ x: Math.cos(a) * r, y: (rnd() - 0.5) * 20, z: Math.sin(a) * r, r: 30 + rnd() * 45, c: i % 3 ? "blue" : "warm" }); }
+  }
+  // The Trading solar system (approved mockup): "Trading" is the sun, each bot orbits it as a planet, each trade orbits its bot as a moon.
+  // Positions are worked out every frame (orbitTick); this only sets the sun's place and each body's orbit.
+  function tradingSystem() {
+    const sun = G.byId.get("trading:"); if (!sun) return;
+    const a = -0.95, rr = Math.max(150, rmax * 0.55);
+    sun.X = Math.cos(a) * rr; sun.Z = Math.sin(a) * rr; sun.Y = 8; sun.sun = true; sun.orb = null;
+    const bots = G.links.filter(l => l.source === sun).map(l => l.target);
+    bots.forEach((b, i) => {
+      b.orb = { parent: sun, r: 46 + i * 34, ph: hashf(b.id) * 6.283, sp: 0.22 / (1 + i * 0.5), tilt: 0.18 }; b.planet = true;
+      G.links.filter(l => l.source === b).map(l => l.target).forEach((m, j) => {
+        m.orb = { parent: b, r: 13 + (j % 6) * 3.2 + Math.floor(j / 6) * 2, ph: hashf(m.id) * 6.283, sp: 0.9 / (1 + (j % 5) * 0.25), tilt: 0.5 }; m.moon = true; });
+    });
+    orbitTick(0);
+  }
+  function orbitTick(now) {
+    const t = reduce ? 0 : now / 1000;
+    const place = (n) => { if (!n.orb) return; const o = n.orb; place(o.parent);
+      const a = o.ph + t * o.sp; n.X = o.parent.X + Math.cos(a) * o.r; n.Z = o.parent.Z + Math.sin(a) * o.r; n.Y = o.parent.Y + Math.sin(a) * o.r * o.tilt; };
+    for (const n of G.nodes) if (n.orb) place(n);
+  }
+  // the orbit rings, drawn as thin loops round their parent
+  function drawOrbits(ctx, g2) {
+    ctx.lineWidth = 0.8;
+    for (const n of G.nodes) { if (!n.orb) continue; const o = n.orb, pr = o.parent; let first = true;
+      ctx.globalAlpha = g2 * (n.planet ? 0.34 : 0.2); ctx.strokeStyle = n.planet ? "#8fb4ff" : "#9fb0c8"; ctx.beginPath();
+      for (let i = 0; i <= 48; i++) { const a = i / 48 * 6.283, q = proj((pr.X + Math.cos(a) * o.r) * g2, (pr.Y + Math.sin(a) * o.r * o.tilt) * g2, (pr.Z + Math.sin(a) * o.r) * g2);
+        if (first) { ctx.moveTo(q.X, q.Y); first = false; } else ctx.lineTo(q.X, q.Y); }
+      ctx.stroke(); }
+    ctx.globalAlpha = 1;
   }
   function sprite(color) {
     if (sprites[color]) return sprites[color];
@@ -242,10 +273,14 @@ void main(){vec2 p=gl_FragCoord.xy-ctr;vec3 rd=normalize(cf*focal+cr*p.x+cu*p.y)
       ctx.globalAlpha = Math.min(1, d.b * 0.45 * (0.5 + p.k * 0.8) * g2); ctx.fillStyle = d.c; ctx.fillRect(X, Y, d.s, d.s); }
     for (const gl of GLOW) { const p = proj(gl.x, gl.y, gl.z), rr = gl.r * p.k * 1.25 * 2; ctx.globalAlpha = 0.1 * g2; ctx.drawImage(sprite(gl.c === "blue" ? "#7896ff" : "#ff8258"), p.X - rr, p.Y - rr, rr * 2, rr * 2); }
     ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
+    orbitTick(now);
+    if (focus && focus.orb && fOff) { T.fx = focus.X + fOff.x; T.fy = focus.Y; T.fz = focus.Z + fOff.z; }
     const P = new Map(G.nodes.map(n => [n, proj(n.X * g2, n.Y * g2, n.Z * g2)]));
+    drawOrbits(ctx, g2);
     const nearOf = (p) => Math.max(0, Math.min(1, (Math.hypot(p.X - c0.X, p.Y - c0.Y) - R * 1.5) / (R * 3)));
     for (const l of G.links) {
       const pa = P.get(l.source), pb = P.get(l.target), a = Math.min(l.source.a, l.target.a), on = lit && lit.has(l.source) && lit.has(l.target);
+      if (!on && l.target.orb) continue;   // trading bodies show their orbits, not lines
       ctx.globalAlpha = g2 * (on ? 0.8 : 0.2 * a + 0.03); ctx.strokeStyle = on ? "#ffc8aa" : "#ff3c3c"; ctx.lineWidth = on ? 1.4 : 0.8;
       ctx.beginPath(); ctx.moveTo(pa.X, pa.Y); ctx.lineTo(pb.X, pb.Y); ctx.stroke();
       if (on && !reduce) { const p = (now / 1000 * 0.6 + (l.index % 5) / 5) % 1; ctx.globalAlpha = g2; ctx.fillStyle = "#ffb3a0"; ctx.beginPath();
@@ -254,9 +289,9 @@ void main(){vec2 p=gl_FragCoord.xy-ctr;vec3 rd=normalize(cf*focal+cr*p.x+cu*p.y)
     const order = G.nodes.map(n => ({ n, p: P.get(n) })).sort((a, b) => b.p.d - a.p.d);
     for (const { n, p } of order) {
       if (p.d > c0.d && Math.hypot(p.X - c0.X, p.Y - c0.Y) < R) { n.r = 0; continue; }   // behind the hole
-      const hub = isHub(n), base = hub ? 5.5 : 2.2 + Math.min(2.2, n.deg * 0.35), r = base * p.k * 1.25 * n.s * g2, near = nearOf(p);
+      const hub = isHub(n), base = n.sun ? 11 : n.planet ? 7 : n.moon ? 3.4 : hub ? 5.5 : 2.2 + Math.min(2.2, n.deg * 0.35), r = base * p.k * 1.25 * n.s * g2, near = nearOf(p);
       n.r = r; n.sx = p.X; n.sy = p.Y; n.near = near;
-      const col = n === focus ? "#ffffff" : hub ? "#ff4a4a" : n.kind === "trade" && n.pl ? (n.pl === "loss" ? "#ff5a5f" : "#35d49a") : n.kind === "assignment" ? (n.missing ? "#ffd0a0" : "#ffb070") : (TINT[n.kind] || "#ff6b5a");
+      const col = n === focus ? "#ffffff" : n.sun ? "#ffb347" : n.planet ? "#6fa8ff" : hub ? "#ff4a4a" : n.kind === "trade" ? (n.pl === "loss" ? "#ff5a5f" : n.pl === "gain" ? "#35d49a" : "#cfe0ff") : n.kind === "assignment" ? (n.missing ? "#ffd0a0" : "#ffb070") : (TINT[n.kind] || "#ff6b5a");
       ctx.globalAlpha = Math.min(1, n.a * g2 * (0.15 + 0.85 * near) * Math.max(0.45, Math.min(1, 0.55 + p.k * 0.6)));
       ctx.drawImage(sprite(col), p.X - r * 3, p.Y - r * 3, r * 6, r * 6);
       ctx.beginPath(); ctx.arc(p.X, p.Y, Math.max(1.2, r * 0.55), 0, 6.283); ctx.fillStyle = "#fff"; ctx.fill();
@@ -307,6 +342,7 @@ void main(){vec2 p=gl_FragCoord.xy-ctr;vec3 rd=normalize(cf*focal+cr*p.x+cu*p.y)
     const side = withPanel && W > 640 ? 0.22 : 0;   // nudge the star left of centre, clear of the reading panel
     const cy = Math.cos(V.yaw), sy = Math.sin(V.yaw), per = Math.min(W, H) / 820 * 1.25 * 0.72 * T.zoom;
     T.fx = n.X + cy * (side * W) / per; T.fy = n.Y; T.fz = n.Z - sy * (side * W) / per;
+    fOff = n.orb ? { x: T.fx - n.X, z: T.fz - n.Z } : null;
     els.mode.textContent = n.label;
   }
 
@@ -594,6 +630,12 @@ void main(){vec2 p=gl_FragCoord.xy-ctr;vec3 rd=normalize(cf*focal+cr*p.x+cu*p.y)
     addEventListener("load", go);
   }
 
+  // Ctrl+G opens or closes the galaxy silently (Kyler 2026-12-01: for when he can't talk)
+  addEventListener("keydown", (e) => {
+    if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || String(e.key).toLowerCase() !== "g") return;
+    e.preventDefault();
+    if (open) close(true); else openBrain("show me my brain", true);
+  });
   window.__brain = { handle, open: (q) => openBrain(q || "show me my brain"), close: () => close(true), get isOpen() { return open; },
     _match: (s) => match(s)?.label || null, _dbg: () => ({ rmax, zoom: T.zoom, vz: V.zoom, q: Qs, W, H }) };   // _match is used by tests
 })();

@@ -80,12 +80,15 @@ on their PC or phone, and every word you write is read aloud by your voice. So:
 """
 
 SCREEN_STYLE = """- Your screen: panels for mail, calendar, the week, weather, homework, playlists, the song
-  playing and the brain view. Use the screen tool only to put up what Kyler asked to see
+  playing, the brain view and the trades chart (profit over time for his trading bots; panel "trades"). Use the screen tool only to put up what Kyler asked to see
   (and only that one: never add extra panels or the brain view on your own), and to close
   panels when Kyler asks. If a panel Kyler asked about is already up, don't open it again. Panels stay up until
   Kyler says to close them, so if Kyler asks you to keep something up, just say it's staying
   up; never call the tool again for that. Kyler can also move panels; use the screen tool's move
   when they ask in words the screen didn't catch. Don't describe the panels' looks.
+- Kyler talks like a person, never in fixed phrases. Work out what they mean ("what's my day like"
+  = calendar, "am I free Friday", "open up my galaxy", "hide that", "shift the weather over", "be
+  quiet") and act on it, in whatever words they used. Never ask them to rephrase or say a magic phrase.
 """
 
 
@@ -555,7 +558,7 @@ def make_tools(svc: Ultron) -> list:
     ]
 
 
-PANELS = ("mail", "calendar", "week", "weather", "homework", "playlists", "music", "brain")
+PANELS = ("mail", "calendar", "week", "weather", "homework", "playlists", "music", "brain", "trades")
 
 
 def screen_tool(actions: list[dict]):
@@ -568,7 +571,7 @@ def screen_tool(actions: list[dict]):
         Args:
             action: "show" (put a panel up), "close" (take one panel down), "close_all" (clear the screen),
                 "move" (move a panel to a spot) or "reset_positions" (put every panel back where it started).
-            panel: For show, close and move, one of: mail, calendar, week, weather, homework, playlists, music, brain.
+            panel: For show, close and move, one of: mail, calendar, week, weather, homework, playlists, music, brain, trades.
             position: For move: left, right, top, bottom, middle, top left, top right, bottom left or bottom right.
         """
         action, panel, position = action.strip().lower(), panel.strip().lower(), position.strip().lower()
