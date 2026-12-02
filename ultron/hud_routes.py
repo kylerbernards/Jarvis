@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
 from .agent import Brain
@@ -98,14 +98,32 @@ def build_hud_router(brain: Brain, require_token: Callable, voice: Voice | None 
     lab_text = ("Good evening, Kyler. Your calendar is clear until ten, and your math assignment is due tomorrow. "
                 "Shall I read you the rest of the morning brief?")
     lab_cache: dict[str, bytes] = {}
+    lab_up: dict[str, bytes] = {}  # clips Kyler's PC uploads for listening (memory only, max 12, 3 MB each)
 
     @router.get("/voice-lab", include_in_schema=False)
     def voice_lab() -> HTMLResponse:
         rows = "".join(f'<h3>{label}</h3><audio controls preload="none" src="/voice-lab/{k}.mp3"></audio>'
                        for k, (_, label) in lab_voices.items())
+        rows += "".join(f'<h3>{n}</h3><audio controls preload="none" src="/voice-lab/up/{n}.wav"></audio>' for n in lab_up)
         return HTMLResponse('<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">'
                             '<title>Voices</title><body style="font-family:system-ui;padding:16px;background:#111;color:#eee">'
                             f'<h2>Free voices</h2>{rows}<style>audio{{width:100%}}</style>')
+
+    @router.post("/voice-lab/upload/{name}", include_in_schema=False, dependencies=[Depends(require_token)])
+    async def voice_lab_upload(name: str, request: Request) -> dict:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,60}", name) or (name not in lab_up and len(lab_up) >= 12):
+            raise HTTPException(status_code=400, detail="bad name")
+        body = await request.body()
+        if not body.startswith(b"RIFF") or len(body) > 3_000_000:
+            raise HTTPException(status_code=400, detail="need a wav under 3 MB")
+        lab_up[name] = body
+        return {"ok": True, "count": len(lab_up)}
+
+    @router.get("/voice-lab/up/{name}.wav", include_in_schema=False)
+    def voice_lab_up(name: str) -> Response:
+        if name not in lab_up:
+            raise HTTPException(status_code=404)
+        return Response(lab_up[name], media_type="audio/wav")
 
     @router.get("/voice-lab/{name}.mp3", include_in_schema=False)
     async def voice_lab_clip(name: str) -> Response:
