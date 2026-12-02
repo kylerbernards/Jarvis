@@ -107,3 +107,15 @@ def test_voice_lab_page_and_unknown_clip():
     with TestClient(create_app(settings, svc, Brain(svc))) as c:
         assert "voice-lab/ryan.mp3" in c.get("/voice-lab").text
         assert c.get("/voice-lab/nope.mp3").status_code == 404
+
+
+def test_voice_lab_upload_needs_token_and_wav():
+    settings = Settings(token=TOKEN, free_voice=False)
+    svc = Ultron(settings, Store(), mail=FakeMail(), calendar=FakeCalendar(), weather_fn=lambda: [], news_fn=lambda: [])
+    h = {"Authorization": f"Bearer {TOKEN}"}
+    with TestClient(create_app(settings, svc, Brain(svc))) as c:
+        assert c.post("/voice-lab/upload/a.wav", content=b"RIFFxx").status_code == 401
+        assert c.post("/voice-lab/upload/a.wav", content=b"nope", headers=h).status_code == 400
+        assert c.post("/voice-lab/upload/a.wav", content=b"RIFFxx", headers=h).status_code == 200
+        assert "voice-lab/up/a.wav.wav" in c.get("/voice-lab").text or "voice-lab/up/a" in c.get("/voice-lab").text
+        assert c.get("/voice-lab/up/a.wav.wav").content == b"RIFFxx"
