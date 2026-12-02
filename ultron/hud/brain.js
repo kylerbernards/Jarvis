@@ -530,7 +530,7 @@ void main(){vec2 p=gl_FragCoord.xy-ctr;vec3 rd=normalize(cf*focal+cr*p.x+cu*p.y)
     if (n) { await wait(450); return select(n, true); }
     const folders = G.nodes.filter(x => x.kind === "folder" && !x.folder).map(x => x.label);
     const notes = G.nodes.filter(x => x.kind === "note").length;
-    await say(notes ? `Here's your galaxy. ${notes} note${notes === 1 ? "" : "s"} and ${G.links.length} connection${G.links.length === 1 ? "" : "s"}${folders.length ? `, across ${folders.slice(0, 4).join(", ")}` : ""}.` : "Your galaxy is empty so far. Ask me to save a note and it'll start growing.");
+    await say(notes ? "Here's your galaxy." : "Your galaxy is empty so far. Ask me to save a note and it'll start growing.");
   }
   function close(silent) {
     if (!open || closing) return; closing = true;

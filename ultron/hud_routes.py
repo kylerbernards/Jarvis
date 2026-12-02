@@ -219,10 +219,34 @@ def build_hud_router(brain: Brain, require_token: Callable, voice: Voice | None 
         cache["data"] = None
         return {"text": text}
 
+    brain_cache: dict[str, Any] = {}
+
     # ---- "show me my brain": Kyler's Obsidian notes as a graph -------------------------
     @router.get("/hud/api/brain", dependencies=[Depends(require_token)])
     async def brain_graph() -> dict:
-        return await asyncio.to_thread(svc.brain_graph)
+        # The graph reads the calendar, Canvas, mail and more, which took up to 10 s every time Kyler said "show me my
+        # galaxy". Now the last graph is handed over at once and refreshed in the background when it is over 90 s old,
+        # so the galaxy opens quickly and edits still show up within about a minute and a half.
+        now = time.time()
+        have = brain_cache.get("graph")
+        if have is not None:
+            if now - brain_cache["at"] > 90 and not brain_cache.get("busy"):
+                brain_cache["busy"] = True
+
+                async def refresh() -> None:
+                    try:
+                        brain_cache["graph"] = await asyncio.to_thread(svc.brain_graph)
+                        brain_cache["at"] = time.time()
+                    except Exception:
+                        pass
+                    finally:
+                        brain_cache["busy"] = False
+
+                asyncio.create_task(refresh())
+            return have
+        graph = await asyncio.to_thread(svc.brain_graph)
+        brain_cache["graph"], brain_cache["at"] = graph, time.time()
+        return graph
 
     # ---- "show me my trades": profit chart from the saved Grok bot reports (read-only) ----
     @router.get("/hud/api/trades", dependencies=[Depends(require_token)])
