@@ -240,6 +240,8 @@ def build_hud_router(brain: Brain, require_token: Callable, voice: Voice | None 
         cache["data"] = None
         return {"text": text}
 
+    brain_cache: dict[str, Any] = {}
+
     # ---- "show me my brain": Kyler's Obsidian notes as a graph -------------------------
     @router.get("/hud/api/brain", dependencies=[Depends(require_token)])
     async def brain_graph() -> dict:
