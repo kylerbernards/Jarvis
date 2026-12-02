@@ -216,3 +216,26 @@ def test_a_failed_start_up_never_leaves_ultron_running_invisibly():
     helper = src.split("def kill_ultron_page")[1].split("_EDGE_PIDS")[0]
     assert "*UltronHUD*" in helper  # only Ultron's own Edge profile, never Kyler's normal browser
     assert "kill_ultron_page()" in src.split("def main")[1]  # and a leftover is cleaned up when the launcher starts
+
+
+def test_start_up_loading_sound():
+    # Kyler 2026-12-02 designed a short sound that plays while the start-up dial loads, with a tiny chime at 100.
+    # It must stay quiet, never clip, start with the dial, stop when the dial hands over, and not touch the dial.
+    import wave
+
+    import numpy as np
+
+    wav = ROOT / "launcher" / "startup_sound.wav"
+    with wave.open(str(wav)) as w:
+        assert w.getnchannels() == 1 and w.getsampwidth() == 2
+        seconds = w.getnframes() / w.getframerate()
+        data = np.frombuffer(w.readframes(w.getnframes()), np.int16) / 32768.0
+    assert 7.0 <= seconds <= 8.0  # about 6.5 s of loading sound, then the chime
+    assert np.max(np.abs(data)) <= 0.6  # quiet: peak at least 4 dB under full scale, so it can't clip
+    assert np.max(np.abs(data[-int(0.05 * 22050):])) < 0.1  # ends quietly, no click
+    launcher = (ROOT / "launcher" / "ultron_launcher.py").read_text()
+    assert "START_UP_SOUND = True" in launcher  # on for real start-ups (3 clean recorded PC runs, 2026-12-01)
+    assert "winsound.SND_PURGE" in launcher and "stop_start_up_sound()  # the sound ends with the dial's loading" in launcher
+    launch = launcher.split("def launch()")[1].split("try:")[0]
+    assert "drawn.wait(4)" in launch and "play_start_up_sound()" in launch  # starts only once the dial is on screen
+    assert 'SOLID_DIAL = "?overlay&bootonly&solid&center"' in launcher  # the dial itself is unchanged
