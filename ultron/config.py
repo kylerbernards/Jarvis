@@ -23,6 +23,8 @@ def _load_dotenv(path: Path) -> None:
 class Settings:
     anthropic_api_key: str = ""
     model: str = "claude-opus-5-5"
+    github_token: str = ""  # lets Ultron open pull requests for its own new abilities (never merges)
+    github_repo: str = "kylerbernards/jarvis"
     icloud_username: str = ""
     icloud_app_password: str = ""
     token: str = ""
@@ -80,6 +82,8 @@ def load_settings(env_file: str | os.PathLike | None = ".env") -> Settings:
     return Settings(
         anthropic_api_key=e("ANTHROPIC_API_KEY", ""),
         model=e("ULTRON_MODEL", "claude-opus-5-5"),
+        github_token=e("GITHUB_TOKEN", "").strip(),
+        github_repo=e("GITHUB_REPO", "kylerbernards/jarvis"),
         icloud_username=e("ICLOUD_USERNAME", ""),
         icloud_app_password=e("ICLOUD_APP_PASSWORD", ""),
         token=e("ULTRON_TOKEN", ""),
