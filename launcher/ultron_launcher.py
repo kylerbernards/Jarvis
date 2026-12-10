@@ -1,7 +1,7 @@
 """Ultron launcher for Windows.
 
 Runs quietly in the background from login (the Claude app doesn't need to be open).
-Two things start Ultron: a double clap, or saying "Ultron power on". Then it:
+Three things start Ultron: a double clap, saying "Ultron power on", or Ctrl+Space then Space (hold Ctrl, tap Space twice). Then it:
   1. plays a short acknowledgement tone,
   2. opens Ultron's interface full screen (start-up, then the core that greets you and listens).
 Optional (off by default): read the brief aloud with the Windows voice, open the Claude app.
@@ -713,6 +713,26 @@ def test_file_loop(trigger) -> None:
         time.sleep(0.5)
 
 
+def hotkey_loop(trigger, window: float = 0.7) -> None:
+    """Ctrl held + Space tapped twice within `window` seconds starts Ultron (Kyler 2026-12-10).
+    Polls the key state, so it needs no extra install and works while any app has focus."""
+    import ctypes
+
+    down = ctypes.windll.user32.GetAsyncKeyState
+    was_down, last = False, 0.0
+    while True:
+        time.sleep(0.015)
+        space = bool(down(0x20) & 0x8000)
+        if space and not was_down and down(0x11) & 0x8000:
+            now = time.monotonic()
+            if now - last < window:
+                last = 0.0
+                trigger("Ctrl+Space twice")
+            else:
+                last = now
+        was_down = space
+
+
 def start_pc_control(cfg: configparser.SectionProxy) -> bool:
     """Let Ultron open apps, change the volume, find files... on this PC (see pc_control.py)."""
     try:
@@ -766,6 +786,8 @@ def listen(cfg: configparser.SectionProxy) -> None:
 
     if cfg.getboolean("wake_phrase_on", fallback=True) and sys.platform == "win32":
         threading.Thread(target=wake_phrase_loop, args=(cfg, trigger), daemon=True).start()
+    if cfg.getboolean("hotkey_on", fallback=True) and sys.platform == "win32":
+        threading.Thread(target=hotkey_loop, args=(trigger,), daemon=True).start()
     if sys.platform == "win32":
         threading.Thread(target=test_file_loop, args=(trigger,), daemon=True).start()
     if cfg.getboolean("pc_control_on", fallback=True) and sys.platform == "win32":
