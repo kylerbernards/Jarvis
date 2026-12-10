@@ -455,6 +455,15 @@ def test_ctrl_g_opens_the_galaxy_silently():
     assert '"g"' in block and "e.ctrlKey" in block and 'openBrain("show me my brain", true)' in block and "close(true)" in block
 
 
+def test_ctrl_space_space_also_opens_the_galaxy():
+    """Kyler asked (2026-12-10): Ctrl+Space twice toggles the galaxy like Ctrl+G, which must still work."""
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "ultron" / "hud" / "brain.js").read_text(encoding="utf-8")
+    block = js.split("// Ctrl+Space, Space")[1].split("window.__brain = {")[0]
+    assert '"Space"' in block and "e.ctrlKey" in block and 'openBrain("show me my brain", true)' in block and "close(true)" in block
+    assert '"g"' in js
+
+
 def test_trading_system_orbits_in_the_galaxy_script():
     """The Trading solar system keeps its planets and moons at fixed orbit distances while they move."""
     import shutil
