@@ -636,16 +636,6 @@ void main(){vec2 p=gl_FragCoord.xy-ctr;vec3 rd=normalize(cf*focal+cr*p.x+cu*p.y)
     e.preventDefault();
     if (open) close(true); else openBrain("show me my brain", true);
   });
-  // Ctrl+Space, Space (hold Ctrl, tap Space twice) does the same as Ctrl+G (Kyler 2026-12-10)
-  let lastCtrlSpace = 0;
-  addEventListener("keydown", (e) => {
-    if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.repeat || (e.code !== "Space" && e.key !== " ")) return;
-    e.preventDefault();
-    const now = Date.now(), dbl = now - lastCtrlSpace < 700;
-    lastCtrlSpace = dbl ? 0 : now;
-    if (!dbl) return;
-    if (open) close(true); else openBrain("show me my brain", true);
-  });
   window.__brain = { handle, open: (q) => openBrain(q || "show me my brain"), close: () => close(true), get isOpen() { return open; },
     _match: (s) => match(s)?.label || null, _dbg: () => ({ rmax, zoom: T.zoom, vz: V.zoom, q: Qs, W, H }) };   // _match is used by tests
 })();
