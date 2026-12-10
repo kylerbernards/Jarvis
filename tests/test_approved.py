@@ -246,3 +246,10 @@ def test_launcher_never_speaks_on_its_own():
     src = open("launcher/ultron_launcher.py", encoding="utf-8").read()
     listen_part = src.split("def listen(")[1].split("def calibrate")[0]
     assert "speak(" not in listen_part and "speak," not in listen_part
+
+
+def test_ctrl_space_space_starts_ultron():
+    """Kyler 2026-12-10: Ctrl held + Space tapped twice starts Ultron like a double clap."""
+    src = (ROOT / "launcher" / "ultron_launcher.py").read_text()
+    assert "def hotkey_loop" in src and "0x20" in src and "0x11" in src and 'trigger("Ctrl+Space twice")' in src
+    assert "threading.Thread(target=hotkey_loop" in src
