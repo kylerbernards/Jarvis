@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Atlas Fusion Ring</title>
+<meta name="claude:search" content="An interactive trading dashboard mockup built around a full-screen glowing 3D brain. Each trading day is a coloured lobe of the brain and every trade is a node inside it, joined by thousands of fine fibre tracts. Drag to rotate, click a node for a trade pop-up or a ring for the day. Small see-through panels float over it for days, filters, insights, replay and an equity graph. Looks like brain tractography or a sci-fi neural scan.">
+<style>
+:root{--ln:#262b3f;--tx:#d7dbe8;--mu:#6c7389;--gr:#2ee59d;--tl:#19c8c8;--cy:#6fe9ff;--pk:#ff4f9a;--or:#ffb03a;--mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#000;color:var(--tx);font:13px/1.45 system-ui,sans-serif;overflow:hidden}
+button{font:inherit;color:inherit}
+#stage{position:fixed;inset:0;min-height:560px}
+canvas{display:block;width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none}
+#c{cursor:grab}#c.drag{cursor:grabbing}#c.pt{cursor:pointer}
+.fl{position:absolute;z-index:3;background:#080a12c4;border:1px solid var(--ln);border-radius:8px;backdrop-filter:blur(10px);box-shadow:0 8px 30px #000a}
+.brand{position:absolute;left:18px;top:14px;z-index:3;pointer-events:none}
+.brand .t{font:700 11px var(--mono);letter-spacing:4px;color:var(--cy)}
+.brand .n{font:700 34px var(--mono);letter-spacing:-1px;color:var(--gr);text-shadow:0 0 22px #2ee59d66;line-height:1.15}
+.brand .s{font:10.5px var(--mono);color:var(--mu)}.brand .s b{color:#fff}
+.bar{left:50%;top:14px;transform:translateX(-50%);display:flex;gap:4px;padding:5px;white-space:nowrap}
+.chip{background:#131725cc;border:1px solid var(--ln);color:#aeb5cb;padding:5px 10px;border-radius:5px;cursor:pointer;font:10.5px var(--mono);transition:.12s}
+.chip:hover{border-color:var(--cy);color:#fff}.chip.on{background:var(--gr);border-color:var(--gr);color:#02110b;font-weight:700}
+.sep{width:1px;background:var(--ln);margin:2px 4px}
+.days{left:14px;top:104px;width:226px;padding:8px;max-height:calc(100% - 290px);overflow:auto}
+.hb{font:700 10px var(--mono);letter-spacing:.8px;padding:5px 8px;margin:8px 0 2px;color:#02110b;background:var(--gr);display:flex;justify-content:space-between;text-transform:uppercase}
+.hb:first-child{margin-top:0}.hb.o{background:var(--or);color:#1a0d00}.hb.d{background:#141826;color:var(--cy);border-left:3px solid var(--cy)}
+.row{display:grid;grid-template-columns:1fr auto;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid #1b1e2b;padding:6px 6px;cursor:pointer;font:11.5px var(--mono);position:relative;transition:background .12s}
+.row:hover{background:#ffffff10}.row.sel{background:#2ee59d18;box-shadow:inset 3px 0 0 var(--gr)}
+.row small{display:block;color:var(--mu);font-size:9.5px;grid-column:1/3}
+.row .sw{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.g{color:var(--gr)}.o2{color:var(--or)}.c{color:var(--cy)}.p{color:var(--pk)}.mu{color:var(--mu)}
+.big{font:700 30px var(--mono);letter-spacing:-.5px;margin:2px 0}
+.flt{left:50%;top:58px;transform:translateX(-50%);width:430px;max-width:calc(100% - 24px);padding:10px 12px;display:none;font:11px var(--mono)}
+.flt.open{display:block}.flt .lab{color:var(--mu);font-size:9.5px;letter-spacing:1px;text-transform:uppercase;width:52px;flex:none}
+.flt .ln{display:flex;align-items:center;gap:4px;margin:4px 0;flex-wrap:wrap}
+.mini{left:14px;bottom:14px;width:226px;height:132px;overflow:hidden;padding:0}
+.mini .cap{position:absolute;left:8px;top:5px;font:9.5px var(--mono);color:var(--mu);pointer-events:none}
+#m{cursor:crosshair}
+.rp{left:254px;right:14px;bottom:14px;display:flex;align-items:center;gap:10px;padding:8px 10px;font:11px var(--mono)}
+.rp input{flex:1;accent-color:#2ee59d;min-width:60px}
+.hint{position:absolute;left:254px;bottom:62px;font:10px var(--mono);color:#4a5170;z-index:2;pointer-events:none}
+.zr{position:absolute;right:14px;bottom:62px;display:flex;gap:4px;z-index:2}
+.zr button{background:#0c0e16cc;border:1px solid var(--ln);border-radius:5px;width:28px;height:28px;cursor:pointer}.zr button:hover{border-color:var(--cy)}
+.tip{position:absolute;z-index:6;pointer-events:none;background:#0c0e16f5;border:1px solid var(--cy);border-radius:4px;padding:5px 8px;font:11px var(--mono);white-space:nowrap;display:none}
+.pan{right:14px;top:58px;bottom:62px;width:322px;max-width:calc(100% - 28px);padding:14px;overflow:auto;transform:translateX(360px);opacity:0;transition:transform .32s cubic-bezier(.2,.8,.2,1),opacity .25s;z-index:5;background:#080a12e6}
+.pan.open{transform:none;opacity:1}
+.pan h3{margin:2px 0 0;font:700 13px var(--mono);letter-spacing:1.5px}
+.pan .x{position:absolute;right:10px;top:10px;background:none;border:1px solid var(--ln);border-radius:4px;width:26px;height:26px;cursor:pointer}
+.pan .x:hover,.nav button:hover{border-color:var(--cy)}
+.k{font:9.5px var(--mono);color:var(--mu);letter-spacing:1px;text-transform:uppercase}
+.story{font-size:12.5px;line-height:1.55;color:#c5cade;margin:10px 0;padding:8px 10px;border-left:2px solid var(--gr);background:#10131f}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--ln);border:1px solid var(--ln);margin:10px 0}
+.cell{background:#0c0e16;padding:7px 9px}.cell div:last-child{font:600 12.5px var(--mono);margin-top:2px;color:#fff}
+.kv{display:grid;grid-template-columns:1fr auto;font:12px var(--mono);border-bottom:1px solid #1b1e2b;padding:6px 2px;color:#aeb5cb}.kv b{color:#fff}
+.tr{display:flex;gap:8px;align-items:center;padding:6px 6px;cursor:pointer;font:11.5px var(--mono);border-bottom:1px solid #171a27}
+.tr:hover{background:#141826}.tr .dot{width:7px;height:7px;border-radius:50%;flex:none}.tr .n{margin-left:auto;font-weight:700}
+.back{background:none;border:0;color:var(--cy);cursor:pointer;padding:0;font:11px var(--mono);margin-bottom:8px}
+.nav{display:flex;gap:6px;margin-top:12px}.nav button{flex:1;background:#131725;border:1px solid var(--ln);border-radius:4px;padding:7px;cursor:pointer;font:11px var(--mono)}
+.tag{display:inline-block;padding:1px 7px;border-radius:3px;border:1px solid;font:10.5px var(--mono);margin:6px 4px 0 0}
+svg{display:block;width:100%}svg circle.h{cursor:pointer}
+@media(any-pointer:coarse){.chip{padding:9px 13px;font-size:11.5px}.zr button{width:42px;height:42px;font-size:17px}.row{padding:10px 8px}.tr{padding:10px 6px}.pan .x{width:36px;height:36px}.nav button{padding:11px}.rp input{height:28px}.days{width:240px}.hint{display:none}}
+@media(max-width:860px){.days,.mini,.hint{display:none}.rp{left:14px}.brand .n{font-size:24px}.bar{top:86px}.flt{top:130px}.pan{top:130px}}
+.err{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:420px;text-align:center;font:14px ui-monospace,Consolas,monospace;color:#9fdfee;border:1px solid #1d3a4a;background:rgba(2,10,16,.9);padding:18px 22px;border-radius:8px}
+</style></head><body>
+<div id="stage"><canvas id="c"></canvas>
+ <div class="brand"><div class="t">ATLAS TRADING</div><div class="n" id="tot"></div><div class="s" id="hud"></div></div>
+ <div class="fl bar" id="bar"></div>
+ <div class="fl flt" id="flt"></div>
+ <div class="fl days" id="doc"></div>
+ <div class="fl mini"><canvas id="m"></canvas><div class="cap">equity · click a dot</div></div>
+ <div class="hint">tap a node = trade · tap a ring = day · drag = rotate · scroll or pinch = zoom · two fingers = move</div>
+ <div class="zr"><button id="zi">+</button><button id="zo">−</button><button id="zf" title="Zoom all the way out">⤢</button><button id="zr" title="Reset view">⟲</button></div>
+ <div class="tip" id="tip"></div><div class="fl pan" id="pan"></div>
+ <div class="fl rp"><button class="chip" id="play">▶ REPLAY</button><input type="range" id="sc" min="1" max="1" value="1"><span id="scT"></span></div>
+</div>
+<script>
+(async function(){
+const KEY=(location.hash.match(/k=([\w-]+)/)||[])[1]||(()=>{try{return localStorage.getItem('atlasKey')||''}catch(e){return''}})();
+const getData=async()=>{const r=await fetch('/atlas/data',{headers:{'X-Atlas-Key':KEY},cache:'no-store'});if(!r.ok)throw new Error(r.status);return r.json()};
+const say=t=>{document.getElementById('stage').insertAdjacentHTML('beforeend','<div class="err">'+t+'</div>')};
+let DATA;try{DATA=await getData()}catch(e){say(String(e.message)==='401'?'This link is missing its key. Open it from the Fusion Ring note in Obsidian.':'Could not load the trades. Check the connection and reopen the note.');return}
+try{if(KEY)localStorage.setItem('atlasKey',KEY)}catch(e){}
+if(!DATA.days||!DATA.days.length){say('No trades in the Daily notes yet.');return}
+window.ATLAS=DATA;
+const RAWALL=window.ATLAS.days,RAW=RAWALL.slice(-12);
+const $=s=>document.querySelector(s),r2=n=>Math.round(n*100)/100;
+const f=n=>(n<0?'−$':'+$')+Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const fp=n=>n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const mins=s=>+s.slice(0,2)*60+ +s.slice(3);
+const MON=d=>['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+d.slice(5,7)-1]+' '+(+d.slice(8));
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+// ---------- model
+const HP=[[165,165],[455,300],[235,480],[715,135],[845,385],[615,520]];
+const N=[],DAY=[];let cum=Math.round(RAWALL.slice(0,-12).reduce((s,D)=>s+D.t.reduce((a,t)=>a+t[5],0),0)*100)/100;const BASE=cum;
+RAW.forEach((D,di)=>{let p=0,w=0;const first=N.length;
+ D.t.forEach((t,k)=>{cum=r2(cum+t[5]);p=r2(p+t[5]);if(t[5]>0)w++;
+  N.push({i:N.length,d:di,k,en:t[0],ex:t[1],side:t[2],ep:t[3],xp:t[4],pnl:t[5],ff:t[6],why:t[7],win:t[5]>0,test:t[6]==='test',cum,dayCum:p,r:3+Math.sqrt(Math.abs(t[5]))*.33,x:HP[di%6][0],y:HP[di%6][1],tx:0,ty:0,fl:0})});
+ DAY.push({i:di,date:D.d,w:D.w,mv:D.mv,kill:D.kill,story:D.story,pnl:p,n:D.t.length,wins:w,losses:D.t.length-w,run:cum,first,last:N.length-1,pos:p>=0,x:HP[di%6][0],y:HP[di%6][1],tx:0,ty:0,r:8+Math.sqrt(Math.abs(p))*.42})});
+const NT=N.length,ND=DAY.length,rowY=d=>ND>1?-235+d*470/(ND-1):0;
+const EQ=(()=>{const v=N.map(n=>n.cum).concat(BASE),lo=Math.floor(Math.min(0,...v)/500)*500,hi=Math.max(lo+500,Math.ceil(Math.max(...v)/500)*500),rg=hi-lo;return{lo,hi,st:rg<=4000?500:rg<=8000?1000:Math.ceil(rg/8000)*1000}})(),eqf=v=>(v-EQ.lo)/(EQ.hi-EQ.lo);
+const stopLike=n=>/stop/.test(n.why)&&!/kill/.test(n.why);
+
+// ---------- brain layout: one lobe per day
+const L6=[{nm:'Brainstem',c:[-40,150,0],r:[34,85,34],m:0,h:190},{nm:'Frontal lobe',c:[175,-30,88],r:[125,118,82],m:1,h:225},{nm:'Temporal lobe',c:[35,70,145],r:[125,55,55],m:1,h:340},{nm:'Occipital lobe',c:[-205,-20,78],r:[82,98,76],m:1,h:275},{nm:'Cerebellum',c:[-170,125,62],r:[78,50,66],m:1,h:28},{nm:'Parietal lobe',c:[-25,-112,82],r:[112,74,80],m:1,h:165}];
+const LOBE=RAW.map((_,d)=>Object.assign({},L6[d%6],{h:(L6[d%6].h+(d/6|0)*47)%360}));
+let HUE=LOBE.map(l=>l.h),shape='brain';
+const lp=(L,u,fr,side)=>[L.c[0]+u[0]*L.r[0]*fr,L.c[1]+u[1]*L.r[1]*fr,(L.m?side*L.c[2]:0)+u[2]*L.r[2]*fr];
+const rdir=()=>{const a=rnd()*6.283,u=rnd()*2-1,q=Math.sqrt(1-u*u);return[q*Math.cos(a),u,q*Math.sin(a)]};
+const sc=$('#sc');let layout='map',F={res:'all',side:'all',ff:'all',why:'all'},scrub=NT,focusDay=-1,selT=-1,hovT=-1,hovD=-1,playing=null,dirty=true,panel=null,showF=false;
+const lay={map:1,clock:0,equity:0};
+const match=n=>(F.res==='all'||(F.res==='win')===n.win)&&(F.side==='all'||F.side===n.side)&&(F.ff==='all'||F.ff===n.ff)&&(F.why==='all'||(F.why==='time'?/time exit/.test(n.why):F.why==='stop'?stopLike(n):F.why==='target'?/target/.test(n.why):/kill/.test(n.why)));
+const lit=n=>match(n)&&n.i<scrub;
+const HOME={yaw:.55,pit:.16};
+const cam={yaw:HOME.yaw,pit:HOME.pit,zoom:1,cx:0,cy:0,cz:0,off:0},T={yaw:HOME.yaw,pit:HOME.pit,zoom:1,cx:0,cy:0,cz:0,off:0};let vy=0,vp=0;
+function setLayout(L){layout=L;
+ N.forEach(n=>{const D=DAY[n.d],B=LOBE[n.d];
+  if(L==='map'&&shape!=='brain'){[n.tx,n.ty,n.tz]=SH[shape].np[n.i]}else if(L==='map'){const half=Math.ceil(D.n/2),j=n.k>>1,u=1-2*(j+.5)/half,rr=Math.sqrt(1-u*u),a=j*2.39996+n.d,side=B.m?(n.k%2?-1:1):1;let dz=Math.abs(rr*Math.sin(a))*.9+.1;if(!B.m)dz=rr*Math.sin(a);[n.tx,n.ty,n.tz]=lp(B,[rr*Math.cos(a),u,side*dz],.86,side)}
+  else if(L==='clock'){n.tx=-400+(mins(n.en)-360)/420*830;n.ty=rowY(n.d)+((n.k%3)-1)*13;n.tz=0}
+  else{n.tx=-430+n.i*(870/Math.max(1,NT-1));n.ty=235-eqf(n.cum)*470;n.tz=0}});
+ DAY.forEach(D=>{const B=LOBE[D.i];if(L==='map'&&shape!=='brain'){[D.tx,D.ty,D.tz]=SH[shape].hp[D.i]}else if(L==='map'){D.tx=B.c[0];D.ty=B.c[1];D.tz=0}else if(L==='clock'){D.tx=-455;D.ty=rowY(D.i);D.tz=0}else{D.tx=(N[D.first].tx+N[D.last].tx)/2;D.ty=272;D.tz=0}});
+ if(L==='map'&&focusDay>=0)focusCam(focusDay);else home();dirty=true;buildBar()}
+const nearYaw=y=>{while(y-cam.yaw>Math.PI)y-=2*Math.PI;while(cam.yaw-y>Math.PI)y+=2*Math.PI;return y};
+function home(){T.cx=T.cz=0;T.cy=layout==='map'&&shape==='brain'?125:layout==='map'&&shape==='fusion'?-75:0;T.zoom=layout==='map'?SH[shape].zoom:1;panY=0;T.off=panel?-150:(layout==='map'?0:75);if(layout==='map'){T.yaw=nearYaw(HOME.yaw);T.pit=HOME.pit}else{T.yaw=nearYaw(0);T.pit=0}}
+function focusCam(d){if(shape==='fusion'){const h=SH.fusion.hp[d];T.cx=h[0]*.3;T.cy=-45;T.cz=h[2]*.3;T.zoom=.8;T.off=-150;T.yaw=nearYaw(Math.atan2(h[2],h[0])+Math.PI/2-.65);T.pit=.5;return}if(shape!=='brain'){const h=SH[shape].hp[d];T.cx=h[0]*.6;T.cy=h[1]*.6;T.cz=h[2]*.6;T.zoom=1.45;T.off=-150;if(shape==='nova'){T.yaw=nearYaw(Math.PI-Math.atan2(h[0],h[2]));T.pit=Math.max(-.6,Math.min(.6,-h[1]/400))}else{T.yaw=nearYaw(0);T.pit=0}return}const B=LOBE[d];T.cx=B.c[0]*.6;T.cy=B.c[1]*.6;T.cz=0;T.zoom=1.2+.45*(1-Math.max(...B.r)/125)+.1;T.yaw=nearYaw(Math.abs(B.c[0])<60?HOME.yaw:(B.c[0]>0?1.05:-1.05)+ (B.c[0]>0?0:Math.PI)*0);T.pit=Math.max(-.6,Math.min(.6,-B.c[1]/260));T.off=-150}
+// ---------- canvas
+const c=$('#c'),g=c.getContext('2d');let W=1,H=1,K=1;
+function resize(){K=Math.min(2,devicePixelRatio||1);W=c.clientWidth;H=c.clientHeight;c.width=W*K;c.height=H*K;const m=$('#m');m.width=m.clientWidth*K;m.height=m.clientHeight*K;dirty=true}
+addEventListener('resize',resize);
+let cyw=1,syw=0,cpt=1,spt=0,BS=1;
+function pr(x,y,z){x-=cam.cx;y-=cam.cy;z-=cam.cz;const x1=x*cyw+z*syw,z1=-x*syw+z*cyw,y1=y*cpt-z1*spt,z2=y*spt+z1*cpt,s=1100/(1100+Math.max(-420,z2))*cam.zoom*BS;return[W/2+cam.off+x1*s,H/2-10+y1*s,s,z2]}
+const stars=Array.from({length:300},()=>{const u=rdir(),r=800+rnd()*600;return[u[0]*r,u[1]*r,u[2]*r,rnd()]});
+// fibre tracts: [day, hue, weight, kind, 4 control points]
+let fib=[];const jt=m=>(rnd()-.5)*2*m;
+LOBE.forEach((B,d)=>{const nT=170+DAY[d].n*6;
+ for(let k=0;k<nT;k++){const side=rnd()<.5?1:-1,p0=lp(B,rdir(),.75+rnd()*.3,side),t=rnd();let p1,p2,p3;
+  if(!B.m){const o=LOBE[(1+(rnd()*5|0))%LOBE.length],s2=rnd()<.5?1:-1;p3=lp(o,rdir(),.5+rnd()*.5,s2);p1=[p0[0]+jt(20),p0[1]-90,p0[2]+jt(20)];p2=[p3[0]*.4,p3[1]*.4+20,p3[2]*.5]}
+  else if(t<.42){p3=[p0[0]+jt(50),p0[1]+jt(40),-p0[2]];p1=[p0[0]*.75,p0[1]*.5-25,p0[2]*.35];p2=[p3[0]*.75,p3[1]*.5-25,p3[2]*.35]}
+  else if(t<.72){p3=[-40+jt(16),215+jt(22),jt(16)];p1=[p0[0]*.45,p0[1]*.4+10,p0[2]*.45];p2=[-30+jt(14),95+jt(20),p0[2]*.12]}
+  else{let o=d,gd=0;while((o===d||o===0)&&gd++<20)o=(1+(rnd()*5|0))%LOBE.length;p3=lp(LOBE[o],rdir(),.5+rnd()*.5,side);p1=[p0[0]*.6+p3[0]*.1,p0[1]*.55,p0[2]*.7+jt(20)];p2=[p3[0]*.6+p0[0]*.1,p3[1]*.55,p3[2]*.7+jt(20)]}
+  fib.push([d,B.h+jt(16),rnd(),0,p0,p1,p2,p3,DAY[d].first+(k%DAY[d].n)])}
+ for(let k=0;k<130;k++){const side=rnd()<.5?1:-1,u=rdir(),v=u.map(q=>q+jt(.75)),l=Math.hypot(...v),w=v.map(q=>q/l),mid=u.map((q,i)=>(q+w[i])/2),ml=Math.hypot(...mid)||1,m2=mid.map(q=>q/ml);
+  fib.push([d,B.h+jt(10),rnd(),1,lp(B,u,1,side),lp(B,m2.map((q,i)=>q*1.06+jt(.12)),1,side),lp(B,m2.map((q,i)=>q*1.06+jt(.12)),1,side),lp(B,w,1,side),DAY[d].first+(k%DAY[d].n)])}});
+// ---------- nervous system: spinal cord + branching nerves (polylines)
+let nerv=[];const cordX=y=>-40-28*Math.sin((y-215)/620*4.2),cordC=[];
+for(let y=150;y<=850;y+=25)cordC.push([cordX(Math.max(215,y)),y,0]);
+for(let k=0;k<34;k++){const a=rnd()*6.283,r=3+rnd()*7,pts=[];for(let y=175;y<=850;y+=27){const tp=y>700?(850-y)/150:1;pts.push([cordX(Math.max(215,y))+Math.cos(a)*r*tp+jt(1.5),y,Math.sin(a)*r*tp+jt(1.5)])}nerv.push({h:188+jt(10),l:80,w:.5+rnd()*.5,b:0,cord:1,lw:.9,pts})}
+function branch(p,dir,len,lv,h,b){const pts=[p.slice()];let d=dir.slice(),q=p.slice();const st=len/8;for(let i=0;i<8;i++){d[1]+=.07;d[0]+=jt(.16);d[1]+=jt(.1);d[2]+=jt(.16);const l=Math.hypot(...d);d=d.map(v=>v/l);q=[q[0]+d[0]*st,q[1]+d[1]*st,q[2]+d[2]*st];pts.push(q.slice());
+  if(lv<2&&(i===3||i===6)){const s2=rnd()<.5?1:-1;branch(q,[d[0]+s2*.7*(rnd()+.3),d[1]+.25+jt(.3),d[2]+jt(.7)],len*.5,lv+1,h+8,b+.03)}}
+ nerv.push({h:h+jt(8),l:66,w:.4+rnd()*.6,b,lw:lv?.75:1,pts})}
+for(let i=0;i<17;i++){const y=235+i*36,h=190+i*9,b=.04+i/17*.8;let dir,len;if(i<2){dir=[.2,.05,1];len=120}else if(i<5){dir=[.12,.32,1];len=340}else if(i<12){dir=[.55,.22,1];len=170}else{dir=[.12,1,.32];len=400}
+ for(const side of[1,-1])for(let k=0;k<3;k++)branch([cordX(y)+jt(3),y+jt(4),side*4],[dir[0]+jt(.1),dir[1]+jt(.08),side*dir[2]],len*(.85+rnd()*.3),k?1:0,h,b)}
+const SH={brain:{fib,nerv,sig:cordC,hue:LOBE.map(l=>l.h),nm:LOBE.map(l=>l.nm),yaw:.55,pit:.16,zoom:.8,blobs:LOBE.flatMap((B,d)=>(B.m?[1,-1]:[1]).map(s=>[d,B.c[0],B.c[1],B.m?s*B.c[2]:0,Math.max(...B.r)*1.25,B.h]))}};
+const perp=u=>{const a=Math.abs(u[1])<.9?[0,1,0]:[1,0,0],b=[u[1]*a[2]-u[2]*a[1],u[2]*a[0]-u[0]*a[2],u[0]*a[1]-u[1]*a[0]],l=Math.hypot(...b),e1=b.map(q=>q/l),e2=[u[1]*e1[2]-u[2]*e1[1],u[2]*e1[0]-u[0]*e1[2],u[0]*e1[1]-u[1]*e1[0]];return[e1,e2]};
+// ---------- fusion ring
+const FU={R:300,r:66,rc:90,NS:96,fy:128,st:-118,sr:44,fil:[],zz:[],sp:Math.min(.92,6.2832/ND*.88),big:new Map(),small:new Set()};
+(function(){const{R,rc}=FU,np=[],hp=[],bl=[[-1,0,0,0,330,200,70]],hue=DAY.map(D=>D.pos?188:28);
+ DAY.forEach((D,d)=>{const u0=d*6.2832/ND;FU.big.set(Math.round(d*FU.NS/ND)%FU.NS,d);hp[d]=[R*Math.cos(u0),-(rc+36),R*Math.sin(u0)];bl.push([d,R*Math.cos(u0),0,R*Math.sin(u0),150,hue[d]]);
+  for(let k=0;k<D.n;k++){const u=u0+((k+.5)/D.n-.5)*FU.sp,v=k*2.4+d,rho=20+(k%3)*11,rr=R+rho*Math.cos(v);np[D.first+k]=[rr*Math.cos(u),-rho*Math.sin(v),rr*Math.sin(u)]}});
+ for(let j=0;j<44;j++){const rho=4+Math.pow(rnd(),.8)*42;FU.fil.push({rho,ph:rnd()*6.283,q:rnd()<.5?3:4,cl:rho<12?0:rho<24?1:rho<35?2:3})}
+ for(let i=0;i<FU.NS;i+=4)if(![-1,0,1].some(o=>FU.big.has((i+o+FU.NS)%FU.NS)))FU.small.add(i);
+ for(let i=0;i<ND*2;i++)FU.zz.push([...Array(6)].map(()=>[jt(9),jt(9)]));
+ SH.fusion={np,hp,fib:[],nerv:[],blobs:bl,hue,nm:DAY.map((D,i)=>'Coil '+(i+1)),yaw:.35,pit:.5,zoom:.66,sig:[[0,0,0],[0,-10,0]]}})();
+const GL=[[70,.045,'#c050ff'],[44,.07,'#7a6bff'],[23,.14,'#59a8ff'],[10,.4,'#8ff0ff'],[3.5,.9,'#ffffff']],FC=[['#ffffff',.5,1.1],['#8fefff',.32,1],['#8f8bff',.24,.9],['#e070ff',.2,.9]];
+function drawFusion(now,fd){const M=lay.map;if(M<.03)return;const{R,r,rc,NS,fy,st,sr,fil,zz}=FU,du=6.2832/NS,yw=cam.yaw;
+ const TP=(u,v,rho)=>{const rr=R+rho*Math.cos(v);return pr(rr*Math.cos(u),-rho*Math.sin(v),rr*Math.sin(u))};
+ const ln=(a,b)=>{g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);g.stroke()};
+ const circ=(rad,y,a0,a1)=>{g.beginPath();const n=Math.max(2,Math.ceil((a1-a0)/.09));for(let i=0;i<=n;i++){const a=a0+(a1-a0)*i/n,p=pr(Math.cos(a)*rad,y,Math.sin(a)*rad);g.lineTo(p[0],p[1])}g.stroke()};
+ const cl=v=>Math.max(0,Math.min(1,v)),bA=cl(gf*4)*M,CY='#5fe9ff';
+ g.globalCompositeOperation='source-over';
+ const floor=()=>{if(bA<=0)return;g.strokeStyle=CY;const e=6.2832*cl(gf*3);for(const[rad,a,w]of[[120,.5,1],[215,.22,1],[410,.5,1.4],[455,.28,1],[500,.7,2],[520,.2,1]]){g.globalAlpha=a*bA;g.lineWidth=w;circ(rad,fy,0,e)}
+  g.lineWidth=1;for(let i=0;i<72;i++){const a=i/72*6.2832;if(a>e)break;g.globalAlpha=(i%6?.28:.65)*bA;const l=i%6?9:20;ln(pr(Math.cos(a)*455,fy,Math.sin(a)*455),pr(Math.cos(a)*(455+l),fy,Math.sin(a)*(455+l)))}
+  for(let i=0;i<24;i++){const a=i/24*6.2832+.13;if(a>e)break;g.globalAlpha=.14*bA;ln(pr(Math.cos(a)*120,fy,Math.sin(a)*120),pr(Math.cos(a)*410,fy,Math.sin(a)*410))}
+  g.lineWidth=4;g.globalAlpha=.5*bA;for(let i=0;i<6;i++)if(i/6*6.2832+.5<e)circ(510,fy,i/6*6.2832+.12,i/6*6.2832+.5);g.globalAlpha=1};
+ const pA=cl((gf-.45)*4)*M,pf=(y,a0,a1)=>{if(pA<=0)return;const s=pr(0,y,0)[2];g.strokeStyle='#0d3442';g.lineWidth=7*s;g.globalAlpha=.95*pA;circ(R+rc+34,y,a0,a1);g.strokeStyle=CY;g.lineWidth=1.1;g.globalAlpha=.75*pA;circ(R+rc+38,y,a0,a1);circ(R+rc+30,y,a0,a1);g.globalAlpha=1};
+ const coil=(u,big,c,near,al,hot)=>{const w=big?.036:.014,ro=big?rc+13:rc+5,ri=rc-3,dc=TP(u,0,0)[3],n=big?40:28,
+   L=(uu,rho)=>{const a=[];for(let k=0;k<=n;k++)a.push(TP(uu,k/n*6.2832,rho));return a},A=L(u-w,ro),B=L(u+w,ro),C=big?L(u-w,ri):null,E=big?L(u+w,ri):null;
+  if(big&&!near){g.globalCompositeOperation='lighter';g.strokeStyle=`rgba(${c},${(hot?.34:.16)*al})`;g.lineWidth=7*A[0][2];for(const Lp of[A,B]){g.beginPath();for(const p of Lp)g.lineTo(p[0],p[1]);g.stroke()}g.globalCompositeOperation='source-over'}
+  for(let k=0;k<n;k++){if(((A[k][3]+B[k+1][3])/2<dc)!==near)continue;
+   if(big){g.globalAlpha=al;g.fillStyle=`rgba(${c},.16)`;g.beginPath();g.moveTo(A[k][0],A[k][1]);g.lineTo(A[k+1][0],A[k+1][1]);g.lineTo(B[k+1][0],B[k+1][1]);g.lineTo(B[k][0],B[k][1]);g.fill();
+    g.fillStyle='rgba(3,14,20,.7)';for(const[o,i]of[[A,C],[B,E]]){g.beginPath();g.moveTo(o[k][0],o[k][1]);g.lineTo(o[k+1][0],o[k+1][1]);g.lineTo(i[k+1][0],i[k+1][1]);g.lineTo(i[k][0],i[k][1]);g.fill()}}
+   g.strokeStyle=`rgb(${c})`;g.globalAlpha=(big?1:.4)*al;g.lineWidth=big?(hot?2.6:1.7):.9;ln(A[k],A[k+1]);ln(B[k],B[k+1]);
+   if(big){g.globalAlpha=.5*al;g.lineWidth=.8;ln(C[k],C[k+1]);ln(E[k],E[k+1]);if(k%4===0){g.globalAlpha=.7*al;ln(A[k],B[k]);g.globalAlpha=.3*al;ln(A[k],C[k]);ln(B[k],E[k])}}}
+  g.globalAlpha=1};
+ const prog=i=>(((i+.5)*du+FU.sp/2)%6.2832)/6.2832;
+ const zap=(a,b,z,c,al)=>{g.globalCompositeOperation='lighter';for(const[w,o,cc]of[[4,.2,`rgb(${c})`],[1.2,.9,'#fff']]){g.strokeStyle=cc;g.globalAlpha=o*al;g.lineWidth=w;g.beginPath();g.moveTo(a[0],a[1]);for(let i=0;i<6;i++){const t=(i+1)/7;g.lineTo(a[0]+(b[0]-a[0])*t+z[i][0]*a[2],a[1]+(b[1]-a[1])*t+z[i][1]*a[2])}g.lineTo(b[0],b[1]);g.stroke()}g.globalAlpha=1;g.globalCompositeOperation='source-over'};
+ const slice=i=>{const u0=i*du,u1=u0+du,pg=prog(i),d=FU.big.get(i),big=d!==undefined,isC=big||FU.small.has(i),uc=big?d*6.2832/ND:u0;let ca=0,c='79,184,208',hot=false;
+  if(isC){if(big){const D=DAY[d];ca=D.first<scrub?cl((now-N[D.first].bt)/600)*(fd>=0&&fd!==d?.3:1):0;c=D.pos?'95,233,255':'255,171,74';hot=hovD===d||fd===d}else ca=pg<=gf*1.2+.03?1:0;ca*=M;
+   if(ca>0){g.strokeStyle=`rgb(${c})`;g.globalAlpha=(big?.8:.3)*ca;g.lineWidth=big?2.2:1;ln(TP(uc,-1.5708,rc+(big?13:5)),pr(R*Math.cos(uc),fy,R*Math.sin(uc)));g.globalAlpha=1;coil(uc,big,c,false,ca,hot)}}
+  if(pg<=gf*1.2+.03){g.strokeStyle='#58c8e0';g.lineWidth=.6;g.globalAlpha=.11*M;g.beginPath();if(i%2===0)for(let k=0;k<=24;k++){const p=TP(u0,k/24*6.2832,r);k?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1])}for(let k=0;k<12;k++){const v=k/12*6.2832,a=TP(u0,v,r),b=TP(u1,v,r);g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1])}g.stroke();g.globalAlpha=1}
+  const pl=pg<=gf*1.02;
+  if(pl){g.globalCompositeOperation='lighter';const a=TP(u0-.003,0,0),b=TP(u1+.003,0,0),s=a[2],pa=M*(fd>=0?.7:1);
+   for(const[w,al,cc]of GL){g.strokeStyle=cc;g.globalAlpha=al*pa;g.lineWidth=w*s;ln(a,b)}
+   for(let q=0;q<4;q++){g.strokeStyle=FC[q][0];g.globalAlpha=FC[q][1]*pa;g.lineWidth=FC[q][2]*s;g.beginPath();for(const f2 of fil){if(f2.cl!==q)continue;const A2=TP(u0,f2.q*u0+f2.ph,f2.rho*(1+.18*Math.sin(u0*5+f2.ph))),B2=TP(u1,f2.q*u1+f2.ph,f2.rho*(1+.18*Math.sin(u1*5+f2.ph)));g.moveTo(A2[0],A2[1]);g.lineTo(B2[0],B2[1])}g.stroke()}
+   g.globalAlpha=1;g.globalCompositeOperation='source-over'}
+  if(isC&&ca>0){if(big&&pl){zap(TP(uc,1.2,20),TP(uc,1,rc-5),zz[d*2],c,ca);zap(TP(uc,-2.2,20),TP(uc,-2.4,rc-5),zz[d*2+1],c,ca)}coil(uc,big,c,true,ca,hot)}};
+ const sol=()=>{if(bA<=0)return;const T0=pr(0,st,0),B0=pr(0,fy,0),wt=sr*T0[2],wb=sr*B0[2];g.globalAlpha=bA;const gr=g.createLinearGradient(T0[0]-wt,0,T0[0]+wt,0);gr.addColorStop(0,'rgba(4,20,28,.95)');gr.addColorStop(.5,'rgba(40,150,180,.9)');gr.addColorStop(1,'rgba(4,20,28,.95)');g.fillStyle=gr;g.beginPath();g.moveTo(B0[0]-wb,B0[1]);g.lineTo(T0[0]-wt,T0[1]);g.lineTo(T0[0]+wt,T0[1]);g.lineTo(B0[0]+wb,B0[1]);g.fill();
+  g.strokeStyle=CY;g.lineWidth=1;g.globalAlpha=.5*bA;for(let y=fy;y>st;y-=18)circ(sr,y,yw+3.1416,yw+6.2832);g.globalAlpha=.9*bA;g.lineWidth=1.5;ln([B0[0]-wb,B0[1]],[T0[0]-wt,T0[1]]);ln([B0[0]+wb,B0[1]],[T0[0]+wt,T0[1]]);
+  g.fillStyle='#031018';g.beginPath();for(let a=0;a<=6.3;a+=.15){const p=pr(Math.cos(a)*sr,st,Math.sin(a)*sr);g.lineTo(p[0],p[1])}g.fill();g.lineWidth=2;circ(sr,st,0,6.2832);
+  g.globalCompositeOperation='lighter';g.globalAlpha=bA;let rg=g.createRadialGradient(T0[0],T0[1],0,T0[0],T0[1],95*T0[2]);rg.addColorStop(0,'rgba(95,233,255,.55)');rg.addColorStop(1,'rgba(95,233,255,0)');g.fillStyle=rg;g.beginPath();g.arc(T0[0],T0[1],95*T0[2],0,7);g.fill();rg=g.createRadialGradient(T0[0],T0[1],0,T0[0],T0[1],28*T0[2]);rg.addColorStop(0,'rgba(255,255,255,.95)');rg.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=rg;g.beginPath();g.arc(T0[0],T0[1],28*T0[2],0,7);g.fill();
+  const E=pr(0,st-210,0),bm=g.createLinearGradient(T0[0],T0[1],E[0],E[1]);bm.addColorStop(0,'rgba(140,240,255,.45)');bm.addColorStop(1,'rgba(140,240,255,0)');g.fillStyle=bm;g.beginPath();g.moveTo(T0[0]-12*T0[2],T0[1]);g.lineTo(E[0]-46*E[2],E[1]);g.lineTo(E[0]+46*E[2],E[1]);g.lineTo(T0[0]+12*T0[2],T0[1]);g.fill();g.globalAlpha=1;g.globalCompositeOperation='source-over'};
+ if(cam.pit>=0)floor();pf(56,yw,yw+3.1416);pf(-56,yw,yw+3.1416);
+ const ord=[];for(let i=0;i<NS;i++)ord.push([i,Math.sin((i+.5)*du-yw)]);ord.sort((a,b)=>b[1]-a[1]);let sd2=false;
+ for(const[i,dp]of ord){if(!sd2&&dp<0){sol();sd2=true}slice(i)}
+ pf(56,yw+3.1416,yw+6.2832);pf(-56,yw+3.1416,yw+6.2832);if(cam.pit<0)floor();
+ g.globalAlpha=1;g.globalCompositeOperation='lighter'}
+let blobs=SH.brain.blobs,sigP=cordC,NM=SH.brain.nm;
+function setShape(sv){const S=SH[sv];shape=sv;fib=S.fib;nerv=S.nerv;blobs=S.blobs;sigP=S.sig;HUE=S.hue;NM=S.nm;HOME.yaw=S.yaw;HOME.pit=S.pit;panel=null;selT=-1;focusDay=-1;pan.classList.remove('open');
+ const t=performance.now();gf=0;N.forEach(n=>{if(n.i<scrub)n.bt=t+n.i*14});setLayout('map')}
+let gf=1,sigs=[],bolts=[];
+let pulses=[];
+function draw(){const now=performance.now();BS=Math.min(W/860,(H-40)/540)*(.62+.38*lay.map);cyw=Math.cos(cam.yaw);syw=Math.sin(cam.yaw);cpt=Math.cos(cam.pit);spt=Math.sin(cam.pit);
+ g.setTransform(K,0,0,K,0,0);g.fillStyle='#000';g.fillRect(0,0,W,H);g.globalCompositeOperation='lighter';
+ for(const s of stars){const p=pr(s[0]+cam.cx,s[1]+cam.cy,s[2]+cam.cz);if(p[3]<-900)continue;g.fillStyle=`rgba(150,170,255,${.12+s[3]*.3})`;g.fillRect(p[0],p[1],1+s[3],1+s[3])}
+ const fd=focusDay,dim=n=>n.i>=scrub?0:(match(n)?1:.07)*(fd>=0&&n.d!==fd?.28:1),flat=1-lay.map,ba=1-.78*flat;
+ for(const o of N){const p=pr(o.x,o.y,o.z);o.sx=p[0];o.sy=p[1];o.ss=p[2];o.sz=p[3]}
+ for(const o of DAY){const p=pr(o.x,o.y,o.z);o.sx=p[0];o.sy=p[1];o.ss=p[2];o.sz=p[3]}
+ // lobe volumes
+ for(const b of blobs){const d=b[0],p=pr(b[1],b[2],b[3]),R=b[4]*p[2],o=(d<0?Math.min(1,gf*3)*1.6:(fd>=0&&fd!==d?.3:1)*(hovD===d?1.5:1)*Math.max(0,Math.min(1,(scrub-DAY[d].first)/DAY[d].n)))*ba*(p[3]>0?.7:1),L0=b[6]||58,gr=g.createRadialGradient(p[0],p[1],0,p[0],p[1],R);gr.addColorStop(0,`hsla(${b[5]},90%,${L0}%,${.2*o})`);gr.addColorStop(.55,`hsla(${b[5]},90%,52%,${.09*o})`);gr.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=gr;g.beginPath();g.arc(p[0],p[1],R,0,7);g.fill()}
+ if(shape==='fusion')drawFusion(now,fd);
+ // fibres
+ for(const f2 of fib){const bi=f2[8];if(bi>=scrub)continue;const gp=Math.min(1,(now-N[bi].bt)/900);if(gp<=0)continue;const d=f2[0],o=(fd>=0&&fd!==d?.16:1)*ba*(hovD===d?1.5:1);const P0=f2[4],P1=f2[5],P2=f2[6],P3=f2[7];
+  g.strokeStyle=`hsla(${f2[1]},95%,${60+f2[2]*14}%,${(f2[3]?.3:.2)*o*(.45+f2[2]*.8)})`;g.lineWidth=f2[3]?.8:.65;g.beginPath();let q=pr(P0[0],P0[1],P0[2]);g.moveTo(q[0],q[1]);const S=f2[3]?6:11;
+  for(let t=1;t<=S;t++){const u=Math.min(gp,t/S),v=1-u,a0=v*v*v,a1=3*v*v*u,a2=3*v*u*u,a3=u*u*u;q=pr(a0*P0[0]+a1*P1[0]+a2*P2[0]+a3*P3[0],a0*P0[1]+a1*P1[1]+a2*P2[1]+a3*P3[1],a0*P0[2]+a1*P1[2]+a2*P2[2]+a3*P3[2]);g.lineTo(q[0],q[1]);if(u>=gp)break}g.stroke()}
+ // nervous system
+ for(const nv of nerv){const pg=nv.cord?gf*1.15:(gf-nv.b)/.1;if(pg<=0)continue;const P=nv.pts,m=Math.min(P.length-1,Math.max(1,Math.ceil(pg*(P.length-1))));
+  g.strokeStyle=`hsla(${nv.h},95%,${nv.l}%,${(nv.cord?.36:.5)*ba*(fd>=0?.45:1)*(.5+nv.w*.7)})`;g.lineWidth=nv.lw;g.beginPath();let q=pr(P[0][0],P[0][1],P[0][2]);g.moveTo(q[0],q[1]);for(let i=1;i<=m;i++){q=pr(P[i][0],P[i][1],P[i][2]);g.lineTo(q[0],q[1])}g.stroke();
+  if(!nv.cord&&m===P.length-1&&nv.lw<.8){g.fillStyle=`hsla(${nv.h},95%,80%,${.5*ba})`;g.fillRect(q[0]-1,q[1]-1,2,2)}}
+ sigs=sigs.filter(s=>now-s.t<1500);for(const s of sigs){if(now<s.t)continue;const u=(now-s.t)/1500*(sigP.length-1),i=Math.min(sigP.length-2,u|0),fr=u-i,A=sigP[i],B2=sigP[i+1],q=pr(A[0]+(B2[0]-A[0])*fr,A[1]+(B2[1]-A[1])*fr,0),R=14*q[2],gr=g.createRadialGradient(q[0],q[1],0,q[0],q[1],R);gr.addColorStop(0,'rgba(255,255,255,1)');gr.addColorStop(.3,`rgba(${s.c},.8)`);gr.addColorStop(1,`rgba(${s.c},0)`);g.fillStyle=gr;g.beginPath();g.arc(q[0],q[1],R,0,7);g.fill()}
+ // flat decor
+ const L3=(a,b,st,w)=>{const p=pr(...a),q=pr(...b);g.strokeStyle=st;g.lineWidth=w||1;g.beginPath();g.moveTo(p[0],p[1]);g.lineTo(q[0],q[1]);g.stroke()};
+ if(lay.clock>.02){for(let h=6;h<=13;h++){const x=-400+(h*60-360)/420*830;L3([x,-285,0],[x,270,0],`rgba(111,233,255,${.16*lay.clock})`)}DAY.forEach(D=>L3([-455,rowY(D.i),0],[440,rowY(D.i),0],`hsla(${HUE[D.i]},90%,60%,${.45*lay.clock})`))}
+ if(lay.equity>.02){for(let v=EQ.lo;v<=EQ.hi;v+=EQ.st)L3([-445,235-eqf(v)*470,0],[450,235-eqf(v)*470,0],`rgba(111,233,255,${.15*lay.equity})`);
+  for(let i=1;i<N.length;i++){const a=N[i-1],b=N[i];g.strokeStyle=`rgba(${b.pnl>=0?'46,229,157':'255,79,154'},${(b.i<scrub?.95:.1)*lay.equity})`;g.lineWidth=1.8;g.beginPath();g.moveTo(a.sx,a.sy);g.lineTo(b.sx,b.sy);g.stroke()}}
+ // spokes
+ g.lineWidth=.6;for(const n of N){const h=DAY[n.d];g.strokeStyle=`hsla(${HUE[n.d]},90%,70%,${(.3-.2*flat)*(shape==='fusion'?flat:1)*dim(n)})`;g.beginPath();g.moveTo(h.sx,h.sy);g.lineTo(n.sx,n.sy);g.stroke()}
+ // nodes far to near
+ const order=[...N].sort((a,b)=>b.sz-a.sz);
+ for(const n of order){const o=dim(n)*Math.max(.5,Math.min(1,1-n.sz/700)),col=n.test?'170,180,205':n.win?(shape==='fusion'?'46,229,157':'111,233,255'):'255,79,154',hot=n.i===hovT||n.i===selT,r=Math.min(15,Math.max(1.6,(2+Math.sqrt(Math.abs(n.pnl))*.27)*n.ss*(hot?1.4:1)));n.sr=r;
+  const gr=g.createRadialGradient(n.sx,n.sy,r*.3,n.sx,n.sy,r*3);gr.addColorStop(0,`rgba(${col},${.85*o})`);gr.addColorStop(.4,`rgba(${col},${.2*o})`);gr.addColorStop(1,`rgba(${col},0)`);g.fillStyle=gr;g.beginPath();g.arc(n.sx,n.sy,r*3,0,7);g.fill();
+  g.fillStyle=`rgba(255,255,255,${o})`;g.beginPath();g.arc(n.sx,n.sy,r*.62,0,7);g.fill();
+  const fl=now-n.fl;if(fl<600){g.strokeStyle=`rgba(${col},${1-fl/600})`;g.lineWidth=1.5;g.beginPath();g.arc(n.sx,n.sy,r+fl*.045,0,7);g.stroke()}}
+ bolts=bolts.filter(b=>now-b.t<b.d);
+ if(shape!=='brain'&&lay.map>.6)for(const b of bolts){const tg=b.n!=null?N[b.n]:DAY[b.h],c0=shape==='fusion'?pr(0,FU.st,0):pr(0,0,0),al=1-(now-b.t)/b.d,dx=tg.sx-c0[0],dy=tg.sy-c0[1],L=Math.hypot(dx,dy)||1,nx=-dy/L,ny=dx/L;
+  for(let k=0;k<3;k++){g.strokeStyle=k?`rgba(111,233,255,${.55*al})`:`rgba(255,255,255,${al})`;g.lineWidth=k?1:2.2;g.beginPath();g.moveTo(c0[0],c0[1]);for(let i=1;i<10;i++){const j=(Math.random()-.5)*(k?34:18)*c0[2]*Math.sin(i/10*3.14);g.lineTo(c0[0]+dx*i/10+nx*j,c0[1]+dy*i/10+ny*j)}g.lineTo(tg.sx,tg.sy);g.stroke()}
+  const gr=g.createRadialGradient(tg.sx,tg.sy,0,tg.sx,tg.sy,26);gr.addColorStop(0,`rgba(255,255,255,${.9*al})`);gr.addColorStop(1,'rgba(111,233,255,0)');g.fillStyle=gr;g.beginPath();g.arc(tg.sx,tg.sy,26,0,7);g.fill()}
+ pulses=pulses.filter(p=>now-p.t<1500);
+ for(const p of pulses){const age=now-p.t,h=DAY[p.h];g.strokeStyle=`hsla(${HUE[p.h]},95%,72%,${Math.max(0,.9-age/800)})`;g.lineWidth=1.2;g.beginPath();g.arc(h.sx,h.sy,age*.13*h.ss,0,7);g.stroke();
+  for(const n of N){if(n.d!==p.h)continue;const t=(age-(n.k%12)*35)/600;if(t<0||t>1)continue;g.fillStyle='#fff';g.beginPath();g.arc(h.sx+(n.sx-h.sx)*t,h.sy+(n.sy-h.sy)*t,1.8,0,7);g.fill()}}
+ g.globalCompositeOperation='source-over';
+ // hubs + labels
+ for(const h of DAY){if(h.first>=scrub){h.sr=0;continue}const o=(fd>=0&&h.i!==fd)?.35:1,col=h.pos?'46,229,157':'255,176,58',r=Math.max(5,(5+Math.sqrt(Math.abs(h.pnl))*.2)*h.ss)*(h.i===hovD?1.25:1);h.sr=r;
+  g.fillStyle='rgba(0,0,0,.85)';g.beginPath();g.arc(h.sx,h.sy,r,0,7);g.fill();g.strokeStyle=`rgba(${col},${o})`;g.lineWidth=1.6;g.beginPath();g.arc(h.sx,h.sy,r,0,7);g.stroke();
+  g.fillStyle=`rgba(${col},${o})`;g.beginPath();g.arc(h.sx,h.sy,r*.35,0,7);g.fill();
+  if(h.kill){g.strokeStyle=`rgba(255,79,154,${o})`;g.lineWidth=1;g.setLineDash([3,3]);g.beginPath();g.arc(h.sx,h.sy,r+5,0,7);g.stroke();g.setLineDash([])}
+  g.font='600 10.5px ui-monospace,Consolas,monospace';g.textAlign='left';const eq=lay.equity>.5,up=h.y<=20||flat>.5,lx2=eq?h.sx-34:h.sx+r+16,ly2=eq?h.sy+r+15+(h.i%2)*14:(up?h.sy-r-16:h.sy+r+22);
+  if(!eq){g.strokeStyle=`rgba(${col},${.6*o})`;g.lineWidth=1;g.beginPath();g.moveTo(h.sx+r*.7,h.sy+(up?-1:1)*r*.7);g.lineTo(lx2-4,ly2+(up?4:-10));g.stroke()}
+  if(cam.zoom<.24)continue;const t1=(h.w+' '+MON(h.date)).toUpperCase(),tw=g.measureText(t1+' '+f(h.pnl)).width;g.fillStyle=`rgba(0,0,0,${.6*o})`;g.fillRect(lx2-4,ly2-11,tw+8,15);
+  g.fillStyle=`rgba(232,236,248,${o})`;g.fillText(t1,lx2,ly2);g.fillStyle=`rgba(${col},${o})`;g.fillText(f(h.pnl),lx2+g.measureText(t1+' ').width,ly2)}
+ if(shape==='reactor'&&lay.map>.6&&scrub>0&&cam.zoom>.3){const v=N[scrub-1].cum,p1=pr(0,97,-8),fs=Math.max(9,17*p1[2]);g.textAlign='center';g.font=`700 ${fs}px ui-monospace,Consolas,monospace`;g.fillStyle='rgba(0,0,0,.75)';const tw=g.measureText(f(v)).width;g.fillRect(p1[0]-tw/2-6,p1[1]-fs,tw+12,fs*1.35);g.fillStyle=v>=0?'#2ee59d':'#ffb03a';g.fillText(f(v),p1[0],p1[1]);
+  const p2=pr(0,-92,-8);g.font=`600 ${Math.max(7,9*p2[2])}px ui-monospace,Consolas,monospace`;g.fillStyle='rgba(111,233,255,.9)';g.fillText(scrub>=NT?'TOTAL P&L':'RUNNING TOTAL',p2[0],p2[1])}
+ if(shape==='fusion'&&lay.map>.6&&scrub>0&&cam.zoom>.3){const v=N[scrub-1].cum,p1=pr(0,FU.st-150,0),fs=Math.max(11,30*p1[2]);g.textAlign='center';g.font=`700 ${fs}px ui-monospace,Consolas,monospace`;g.shadowColor=v>=0?'#2ee59d':'#ffb03a';g.shadowBlur=18;g.fillStyle=g.shadowColor;g.fillText(f(v),p1[0],p1[1]);g.shadowBlur=0;g.font=`600 ${Math.max(8,10*p1[2])}px ui-monospace,Consolas,monospace`;g.fillStyle='rgba(159,223,238,.95)';g.fillText(scrub>=NT?'T O T A L   P & L':'R U N N I N G   T O T A L',p1[0],p1[1]-fs*1.05)}
+ g.font='10px ui-monospace,Consolas,monospace';
+ if(lay.clock>.4){g.textAlign='center';g.fillStyle=`rgba(140,148,172,${lay.clock})`;for(let h=6;h<=13;h++){const p=pr(-400+(h*60-360)/420*830,290,0);g.fillText((h>12?h-12:h)+(h<12?'AM':'PM'),p[0],p[1])}}
+ if(lay.equity>.4){g.textAlign='right';g.fillStyle=`rgba(140,148,172,${lay.equity})`;for(let v=EQ.lo;v<=EQ.hi;v+=EQ.st){const p=pr(-452,235-eqf(v)*470,0);g.fillText((v<0?'−$':'$')+Math.abs(v).toLocaleString(),p[0],p[1]+3)}}
+ g.textAlign='left';for(const n of N){if(!(n.i===hovT||n.i===selT||(cam.zoom>1.4&&fd===n.d&&lit(n)&&n.win)))continue;g.fillStyle=n.win?'#bdf5ff':'#ffc4dc';g.fillText(f(n.pnl),n.sx+n.sr+5,n.sy+3)}
+ if(selT>=0){const n=N[selT],r=n.sr+7;g.strokeStyle='#fff';g.lineWidth=1;g.beginPath();g.arc(n.sx,n.sy,r,0,7);g.stroke();g.strokeStyle='rgba(46,229,157,.9)';for(const a of[0,1.571,3.142,4.712]){g.beginPath();g.moveTo(n.sx+Math.cos(a)*(r+2),n.sy+Math.sin(a)*(r+2));g.lineTo(n.sx+Math.cos(a)*(r+10),n.sy+Math.sin(a)*(r+10));g.stroke()}}
+ drawMini()}
+// ---------- mini equity graph (right pane)
+const mc=$('#m'),mg=mc.getContext('2d');let mh=-1;
+function mpos(){const w=mc.clientWidth,h=mc.clientHeight,X=i=>16+i*(w-32)/Math.max(1,NT-1),Y=v=>h-58-eqf(v)*(h-92);return{w,h,X,Y,ax:D=>(X(D.first)+X(D.last))/2,ay:h-22}}
+function drawMini(){const{w,h,X,Y,ax,ay}=mpos();mg.setTransform(K,0,0,K,0,0);mg.fillStyle='#000';mg.fillRect(0,0,w,h);mg.globalCompositeOperation='lighter';
+ for(const n of N){const D=DAY[n.d],o=lit(n)?1:.12;mg.strokeStyle=D.pos?`rgba(70,90,255,${.5*o})`:`rgba(255,176,58,${.5*o})`;mg.lineWidth=.7;mg.beginPath();mg.moveTo(ax(D),ay);mg.lineTo(X(n.i),Y(n.cum));mg.stroke()}
+ mg.lineWidth=1;for(let i=1;i<N.length;i++){mg.strokeStyle=`rgba(150,165,255,${N[i].i<scrub?.55:.1})`;mg.beginPath();mg.moveTo(X(i-1),Y(N[i-1].cum));mg.lineTo(X(i),Y(N[i].cum));mg.stroke()}
+ for(const n of N){const o=lit(n)?1:.15,x=X(n.i),y=Y(n.cum),hot=n.i===mh||n.i===selT||n.i===hovT,r=hot?4.2:2.4;const gr=mg.createRadialGradient(x,y,0,x,y,r*3);gr.addColorStop(0,`rgba(${n.win?'120,150,255':'255,79,154'},${.8*o})`);gr.addColorStop(1,'rgba(0,0,0,0)');mg.fillStyle=gr;mg.beginPath();mg.arc(x,y,r*3,0,7);mg.fill();mg.fillStyle=`rgba(235,240,255,${o})`;mg.beginPath();mg.arc(x,y,r,0,7);mg.fill()}
+ mg.globalCompositeOperation='source-over';mg.font='9px ui-monospace,Consolas,monospace';mg.textAlign='center';
+ for(const D of DAY){mg.fillStyle=D.pos?'#5b74ff':'#ffb03a';mg.beginPath();mg.arc(ax(D),ay,D.i===focusDay?5:3.2,0,7);mg.fill();mg.fillStyle='#6c7389';mg.fillText(MON(D.date).slice(4),ax(D),ay+13)}
+ if(selT>=0){const n=N[selT];mg.strokeStyle='#2ee59d';mg.lineWidth=1;mg.beginPath();mg.arc(X(n.i),Y(n.cum),8,0,7);mg.stroke()}}
+function mhit(e){const R=mc.getBoundingClientRect(),x=e.clientX-R.left,y=e.clientY-R.top,{X,Y,ax,ay}=mpos();let b=-1,bd=e.pointerType==='mouse'?14:24;for(const n of N){const d=Math.hypot(X(n.i)-x,Y(n.cum)-y);if(d<bd){bd=d;b=n.i}}let dd=-1;if(b<0)for(const D of DAY)if(Math.hypot(ax(D)-x,ay-y)<12)dd=D.i;return[b,dd]}
+mc.addEventListener('pointermove',e=>{const[b]=mhit(e);if(b!==mh){mh=b;hovT=b;dirty=true}});mc.addEventListener('pointerleave',()=>{mh=-1;hovT=-1;dirty=true});
+mc.addEventListener('click',e=>{const[b,d]=mhit(e);if(b>=0)showTrade(b);else if(d>=0)showDay(d)});
+
+// ---------- pointer on main graph
+function hit(e,ex=0){const R=c.getBoundingClientRect(),x=e.clientX-R.left,y=e.clientY-R.top;let hn=-1,hd=-1,bd=1e9;
+ for(const h of DAY){const d=Math.hypot(h.sx-x,h.sy-y);if(h.sr&&d<h.sr+5+ex&&d<bd){bd=d;hd=h.i}}
+ if(hd<0){bd=1e9;for(const n of N){const d=Math.hypot(n.sx-x,n.sy-y);if(n.i<scrub&&d<n.sr+7+ex&&d-n.sz*.001<bd){bd=d;hn=n.i}}}return[hn,hd,x,y]}
+let dr=false,lx=0,ly=0,moved=0;var panY=0;const tip=$('#tip'),PT=new Map();let pinch=null;
+const ZMIN=.16,ZMAX=5,setZoom=z=>{T.zoom=Math.min(ZMAX,Math.max(ZMIN,z));if(layout==='map'&&shape==='brain'&&focusDay<0)T.cy=125+Math.max(0,Math.min(1,(.8-T.zoom)/.5))*340+panY;dirty=true};
+c.addEventListener('pointerdown',e=>{PT.set(e.pointerId,[e.clientX,e.clientY]);c.setPointerCapture(e.pointerId);vy=vp=0;
+ if(PT.size===2){const[a,b]=[...PT.values()];pinch={d:Math.hypot(a[0]-b[0],a[1]-b[1]),z:T.zoom,mx:(a[0]+b[0])/2,my:(a[1]+b[1])/2};dr=false;moved=99;return}
+ dr=true;lx=e.clientX;ly=e.clientY;moved=0;c.classList.add('drag')});
+c.addEventListener('pointermove',e=>{if(PT.has(e.pointerId))PT.set(e.pointerId,[e.clientX,e.clientY]);
+ if(pinch&&PT.size>=2){const[a,b]=[...PT.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]),mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2,s=1100/1100*cam.zoom*BS;
+  T.cx-=(mx-pinch.mx)/s*cyw;T.cz-=(mx-pinch.mx)/s*syw;panY-=(my-pinch.my)/s;T.cy-=(my-pinch.my)/s;cam.cx=T.cx;cam.cz=T.cz;cam.cy=T.cy;pinch.mx=mx;pinch.my=my;
+  T.zoom=cam.zoom=Math.min(ZMAX,Math.max(ZMIN,pinch.z*d/pinch.d));dirty=true;tip.style.display='none';return}
+ if(dr){const dx=e.clientX-lx,dy=e.clientY-ly;moved+=Math.abs(dx)+Math.abs(dy);if(moved>(e.pointerType==='mouse'?4:10)){vy=-dx*.006;vp=dy*.004;cam.yaw+=vy;cam.pit=Math.max(-1.2,Math.min(1.2,cam.pit+vp));T.yaw=cam.yaw;T.pit=cam.pit;dirty=true}lx=e.clientX;ly=e.clientY;tip.style.display='none';return}
+ if(e.pointerType!=='mouse')return;
+ const[hn,hd,x,y]=hit(e);if(hd!==hovD&&hd>=0)pulses.push({h:hd,t:performance.now()});if(hn!==hovT||hd!==hovD)dirty=true;hovT=hn;hovD=hd;c.classList.toggle('pt',hn>=0||hd>=0);
+ if(hn>=0){const n=N[hn];tip.innerHTML=`<b class="${n.win?'c':'p'}">${f(n.pnl)}</b> · ${MON(DAY[n.d].date)} ${n.en} · ${n.side} · click`}
+ else if(hd>=0){const D=DAY[hd];tip.innerHTML=`<b class="${D.pos?'g':'o2'}">${f(D.pnl)}</b> · ${D.w} ${MON(D.date)} · ${D.n} trades · click`}
+ if(hn>=0||hd>=0){tip.style.display='block';tip.style.left=Math.min(x+14,W-tip.offsetWidth-8)+'px';tip.style.top=Math.max(6,y-32)+'px'}else tip.style.display='none'});
+c.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse'){hovT=-1;hovD=-1;tip.style.display='none';dirty=true}});
+const pup=e=>{PT.delete(e.pointerId);if(pinch){if(PT.size<2)pinch=null;dr=false;c.classList.remove('drag');return}const was=dr;dr=false;c.classList.remove('drag');
+ if(was&&moved<(e.pointerType==='mouse'?5:12)){vy=vp=0;const[hn,hd]=hit(e,e.pointerType==='mouse'?0:14);if(hn>=0)showTrade(hn);else if(hd>=0)showDay(hd);else if(panel)closePan()}};
+c.addEventListener('pointerup',pup);c.addEventListener('pointercancel',pup);
+c.addEventListener('wheel',e=>{e.preventDefault();setZoom(T.zoom*(e.deltaY<0?1.15:1/1.15))},{passive:false});
+c.addEventListener('dblclick',()=>{panY=0;closePan()});
+$('#zi').onclick=()=>setZoom(T.zoom*1.35);$('#zo').onclick=()=>setZoom(T.zoom/1.35);$('#zr').onclick=()=>{panY=0;closePan()};
+$('#zf').onclick=()=>{if(panel)closePan();panY=0;T.cx=T.cz=0;T.yaw=nearYaw(.25);T.pit=shape==='fusion'?.5:.05;setZoom(.3)};
+// ---------- panels
+const pan=$('#pan');
+function openPan(html){pan.innerHTML='<button class="x" data-x="1">✕</button>'+html;pan.classList.add('open');pan.scrollTop=0;T.off=W>760?-150:0}
+function closePan(){panel=null;selT=-1;focusDay=-1;pan.classList.remove('open');home();buildDoc();dirty=true}
+function showDay(d){const D=DAY[d],TT=N.slice(D.first,D.last+1);panel='day';focusDay=d;selT=-1;pulses.push({h:d,t:performance.now()});if(shape!=='brain')bolts.push({h:d,t:performance.now(),d:700});
+ const best=TT.reduce((a,b)=>b.pnl>a.pnl?b:a),worst=TT.reduce((a,b)=>b.pnl<a.pnl?b:a);let st=0,ms=0;TT.forEach(n=>{st=n.win?0:st+1;ms=Math.max(ms,st)});
+ const lo=Math.min(0,...TT.map(n=>n.dayCum)),hi=Math.max(0,...TT.map(n=>n.dayCum)),X=i=>14+i*(292/Math.max(1,TT.length)),Y=v=>100-(v-lo)/(hi-lo||1)*86,col=D.pos?'#2ee59d':'#ffb03a';
+ const pts=[[X(0),Y(0)],...TT.map((n,i)=>[X(i+1),Y(n.dayCum)])];
+ openPan(`<div class="k">${D.w} · ${D.date} · day ${d+1} of ${ND}</div><div class="big" style="color:${col}">${f(D.pnl)}</div>
+ <span class="tag ${D.pos?'g':'o2'}">${D.wins}W / ${D.losses}L</span>${D.mv?`<span class="tag mu">market ${D.mv.replace('about ','~')}</span>`:''}${D.kill?'<span class="tag p">kill switch hit</span>':''}
+ <div class="story" style="border-color:${col}">${D.story}</div>
+ <div class="k">P&amp;L through the day · click a dot</div>
+ <svg viewBox="0 0 320 112"><line x1="10" x2="310" y1="${Y(0)}" y2="${Y(0)}" stroke="#262b3f" stroke-dasharray="3 3"/><polyline fill="none" stroke="${col}" stroke-width="1.5" points="${pts.map(p=>p.join(',')).join(' ')}"/>${TT.map((n,i)=>`<circle class="h" data-t="${n.i}" cx="${X(i+1)}" cy="${Y(n.dayCum)}" r="4.5" fill="${n.win?'#6fe9ff':'#ff4f9a'}"><title>${n.en} ${f(n.pnl)}</title></circle>`).join('')}</svg>
+ <div class="grid"><div class="cell"><div class="k">Best trade</div><div class="c">${f(best.pnl)}</div></div><div class="cell"><div class="k">Worst trade</div><div class="p">${f(worst.pnl)}</div></div><div class="cell"><div class="k">Longest losing streak</div><div>${ms} in a row</div></div><div class="cell"><div class="k">Running total after</div><div>${f(D.run)}</div></div></div>
+ <div class="k" style="margin-bottom:4px">Trades · click one</div>${TT.map(n=>`<div class="tr" data-t="${n.i}"><span class="dot" style="background:${n.test?'#aab':n.win?'#6fe9ff':'#ff4f9a'}"></span>${n.en} <span class="mu">${n.side}</span><span class="n ${n.win?'c':'p'}">${f(n.pnl)}</span></div>`).join('')}
+ <div class="nav"><button data-d="${(d+ND-1)%ND}">← Prev day</button><button data-d="${(d+1)%ND}">Next day →</button></div>`);
+ if(layout==='map')focusCam(d);buildDoc();dirty=true}
+function showTrade(i){const n=N[i],D=DAY[n.d];panel='trade';selT=i;focusDay=n.d;n.fl=performance.now();if(shape!=='brain')bolts.push({n:i,t:n.fl,d:700});else sigs.push({t:n.fl+250,c:n.win?'111,233,255':'255,79,154'});
+ const pts=r2(n.side==='Short'?n.ep-n.xp:n.xp-n.ep),dur=mins(n.ex)-mins(n.en),up=n.xp>n.ep,col=n.win?'#6fe9ff':'#ff4f9a';
+ openPan(`<button class="back" data-d="${n.d}">← ${D.w} ${MON(D.date)} · all ${D.n} trades</button><div class="k">Trade ${n.k+1} of ${D.n} · #${i+1} of ${NT}</div>
+ <h3 style="color:${col}">${n.test?'TEST TRADE':n.win?'WIN':'LOSS'} · ${n.side.toUpperCase()}</h3><div class="big" style="color:${col}">${f(n.pnl)}</div>
+ <svg viewBox="0 0 320 120"><line x1="40" x2="280" y1="${up?92:28}" y2="${up?92:28}" stroke="#262b3f" stroke-dasharray="3 3"/><line x1="40" x2="280" y1="${up?92:28}" y2="${up?28:92}" stroke="${col}" stroke-width="1.8"/>
+ <circle cx="40" cy="${up?92:28}" r="5" fill="#000" stroke="#d7dbe8" stroke-width="1.5"/><circle cx="280" cy="${up?28:92}" r="6" fill="${col}"/>
+ <text x="40" y="${up?112:14}" fill="#6c7389" font-size="10" font-family="monospace" text-anchor="middle">IN ${n.en}</text><text x="52" y="${up?88:42}" fill="#fff" font-size="11" font-family="monospace">${fp(n.ep)}</text>
+ <text x="280" y="${up?14:112}" fill="#6c7389" font-size="10" font-family="monospace" text-anchor="middle">OUT ${n.ex}</text><text x="268" y="${up?42:88}" fill="#fff" font-size="11" font-family="monospace" text-anchor="end">${fp(n.xp)}</text></svg>
+ <div class="story" style="border-color:${col}">Atlas bet the price would ${n.side==='Short'?'fall':'rise'}. It got in at ${fp(n.ep)} and out at ${fp(n.xp)}: ${Math.abs(pts).toFixed(2)} points ${pts>=0?'in its favor':'against it'}.</div>
+ <div class="grid"><div class="cell"><div class="k">Points</div><div style="color:${col}">${pts>=0?'+':'−'}${Math.abs(pts).toFixed(2)}</div></div><div class="cell"><div class="k">Held</div><div>${dur<1?'under 1 min':dur+' min'}</div></div>
+ <div class="cell"><div class="k">Exit reason</div><div>${n.why}</div></div><div class="cell"><div class="k">Type (EST)</div><div>${n.ff==='fade'?'fade · against the move':n.ff==='follow'?'follow · with the move':'test'}</div></div>
+ <div class="cell"><div class="k">Day P&amp;L after</div><div class="${n.dayCum>=0?'g':'o2'}">${f(n.dayCum)}</div></div><div class="cell"><div class="k">Running total after</div><div>${f(n.cum)}</div></div></div>
+ <div class="k" style="text-transform:none;letter-spacing:0">P&amp;L = points × $2 minus $1.88 fees</div>
+ <div class="nav"><button data-t="${(i+NT-1)%NT}">← Prev</button><button data-t="${(i+1)%NT}">Next →</button></div>`);
+ if(layout==='map')focusCam(n.d);buildDoc();dirty=true}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-t]'),d=e.target.closest('[data-d]'),x=e.target.closest('[data-x]');if(x)closePan();else if(t)showTrade(+t.dataset.t);else if(d){+d.dataset.d<0?closePan():showDay(+d.dataset.d)}});
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(e.key==='Escape')closePan();else if(e.key==='ArrowRight'||e.key==='ArrowLeft'){const s=e.key==='ArrowRight'?1:-1;if(panel==='day')showDay((focusDay+s+ND)%ND);else showTrade(((selT<0?(s>0?-1:0):selT)+s+NT)%NT)}});
+
+// ---------- insights + rules in the drawer
+const INS=(function(){const W2=N.filter(n=>n.win),L2=N.filter(n=>!n.win),sum=a=>r2(a.reduce((s,n)=>s+n.pnl,0)),best=N.reduce((a,b)=>b.pnl>a.pnl?b:a),worst=N.reduce((a,b)=>b.pnl<a.pnl?b:a);
+ const grp=fn=>{const a=N.filter(fn);return[a.length,sum(a)]},setF=o=>()=>{F=Object.assign({res:'all',side:'all',ff:'all',why:'all'},o);scrub=NT;sc.value=NT;focusDay=-1;selT=-1;home();buildBar();flashLit();dirty=true};
+ const [tn,ts]=grp(n=>/time exit/.test(n.why)),[sn,ss]=grp(stopLike),[ln,ls]=grp(n=>n.side==='Long'),[hn,hs]=grp(n=>n.side==='Short'),[fn,fs]=grp(n=>n.ff==='fade'),[on,os]=grp(n=>n.ff==='follow');
+ return[['Best trade',f(best.pnl),`${MON(DAY[best.d].date)} ${best.en} ${best.side}`,'c',()=>showTrade(best.i)],['Worst trade',f(worst.pnl),`${MON(DAY[worst.d].date)} ${worst.en} ${worst.side}`,'p',()=>showTrade(worst.i)],
+ ['Average win',f(r2(sum(W2)/(W2.length||1))),`${W2.length} wins · total ${f(sum(W2))}`,'c',setF({res:'win'})],['Average loss',f(r2(sum(L2)/(L2.length||1))),`${L2.length} losses · total ${f(sum(L2))}`,'p',setF({res:'loss'})],
+ ['Time exits',f(ts),`${tn} trades held to the timer`,ts>=0?'g':'o2',setF({why:'time'})],['Stopped out',f(ss),`${sn} trades hit a stop`,ss>=0?'g':'o2',setF({why:'stop'})],
+ ['Shorts',f(hs),`${hn} trades`,hs>=0?'g':'o2',setF({side:'Short'})],['Longs',f(ls),`${ln} trades`,ls>=0?'g':'o2',setF({side:'Long'})],
+ ['Fade trades',f(fs),`${fn} trades against the move`,fs>=0?'g':'o2',setF({ff:'fade'})],['Follow trades',f(os),`${on} trades with the move`,os>=0?'g':'o2',setF({ff:'follow'})],
+ ['Profit factor',sum(L2)?(sum(W2)/Math.abs(sum(L2))).toFixed(2):'∞','total won ÷ total lost','c',setF({})],['Win rate',Math.round(W2.length/NT*100)+'%',`${W2.length} of ${NT} trades`,'c',setF({res:'win'})]]})();
+function showIns(){panel='ins';selT=-1;focusDay=-1;openPan('<div class="hb d" style="margin-right:34px"><span>Insights</span><span>click to light up</span></div>'+INS.map((x,i)=>`<button class="row" data-i="${i}"><span>${x[0]}</span><b class="${x[3]}">${x[1]}</b><small>${x[2]}</small></button>`).join(''));home();buildDoc();dirty=true}
+function showRules(){panel='rules';selT=-1;focusDay=-1;const R=window.ATLAS.rules||{rows:[]},esc=t=>String(t).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));openPan('<div class="hb d" style="margin-right:34px"><span>Live rules</span><span>'+(R.asof?'as of '+esc(R.asof):'')+'</span></div>'+(R.rows.length?R.rows.map(r=>`<div class="kv"><span>${esc(r[0])}</span><b>${esc(r[1])}</b></div>`).join(''):'<p class="mu">The Rules note has no rule table.</p>')+'<p class="mu" style="font-size:11px">Rules come straight from the Rules note. All trade numbers are FACT (confirmed by Tradovate fills), Pacific time. A grey node is a test trade.</p>');home();buildDoc();dirty=true}
+pan.addEventListener('click',e=>{const b=e.target.closest('[data-i]');if(b){e.stopPropagation();INS[+b.dataset.i][4]()}});
+// ---------- days panel + hud
+function buildDoc(){const L=N.filter(lit),net=r2(L.reduce((a,n)=>a+n.pnl,0)),w=L.filter(n=>n.win).length;
+ const row=D=>`<button class="row ${D.i===focusDay?'sel':''}" data-d="${D.i}"><span><i class="sw" style="background:hsl(${HUE[D.i]},90%,60%);box-shadow:0 0 8px hsl(${HUE[D.i]},90%,60%)"></i>${D.w} ${MON(D.date)}</span><b class="${D.pos?'g':'o2'}">${f(D.pnl)}</b><small>${NM[D.i]} · ${D.n} trades · ${D.wins}W/${D.losses}L${D.kill?' · kill':''}</small></button>`;
+ $('#doc').innerHTML=`<div class="hb"><span>Positive days · ${DAY.filter(D=>D.pos).length}</span><span>${f(r2(DAY.filter(D=>D.pos).reduce((a,D)=>a+D.pnl,0)))}</span></div>${DAY.filter(D=>D.pos).sort((a,b)=>b.pnl-a.pnl).map(row).join('')}<div class="hb o"><span>Negative days · ${DAY.filter(D=>!D.pos).length}</span><span>${f(r2(DAY.filter(D=>!D.pos).reduce((a,D)=>a+D.pnl,0)))}</span></div>${DAY.filter(D=>!D.pos).sort((a,b)=>a.pnl-b.pnl).map(row).join('')}`;
+ const n=N[Math.max(0,scrub-1)];$('#scT').innerHTML=`<b>${scrub}</b>/${NT} · ${MON(DAY[n.d].date)} ${n.en} · <b class="${n.cum>=0?'g':'o2'}">${f(n.cum)}</b>`;
+ const all=L.length===NT,WN=N.filter(n=>n.win).length;$('#hud').innerHTML=all?`${RAWALL.length>ND?'last '+ND+' days · ':''}<b>${NT}</b> trades · <b>${WN}</b>W / <b>${NT-WN}</b>L · <b>${DAY.filter(D=>D.pos).length}</b> green days · <b>${DAY.filter(D=>!D.pos).length}</b> red days`:`lit up: <b>${L.length}</b> trades · net <b class="${net>=0?'g':'o2'}">${f(net)}</b> · win rate <b>${L.length?Math.round(w/L.length*100):0}%</b>`;
+ }
+// ---------- top bar + filters
+const FG=[['res','Result',[['win','Wins'],['loss','Losses']]],['side','Side',[['Long','Long'],['Short','Short']]],['ff','Type',[['fade','Fade'],['follow','Follow']]],['why','Exit',[['time','Time exit'],['stop','Stopped out'],['target','Target'],['kill','Kill switch']]]];
+function buildBar(){const nf=Object.values(F).filter(v=>v!=='all').length;
+ $('#bar').innerHTML=[['fusion','FUSION RING'],['brain','BRAIN']].map(([k,l])=>`<button class="chip ${layout==='map'&&shape===k?'on':''}" data-s="${k}">${l}</button>`).join('')+'<span class="sep"></span>'+[['clock','TIME OF DAY'],['equity','EQUITY']].map(([k,l])=>`<button class="chip ${layout===k?'on':''}" data-l="${k}">${l}</button>`).join('')+`<span class="sep"></span><button class="chip ${showF?'on':''}" data-a="f">FILTERS${nf?' ·'+nf:''}</button><button class="chip" data-a="i">INSIGHTS</button><button class="chip" data-a="r">RULES</button>`;
+ $('#flt').classList.toggle('open',showF);
+ $('#flt').innerHTML=FG.map(([k,l,o])=>`<div class="ln"><span class="lab">${l}</span>`+o.map(([v,t])=>`<button class="chip ${F[k]===v?'on':''}" data-f="${k}:${v}">${t}</button>`).join('')+'</div>').join('')+(nf?'<div class="ln"><span class="lab"></span><button class="chip" data-f="clear" style="border-color:var(--pk);color:var(--pk)">✕ Clear filters</button></div>':'');buildDoc()}
+$('#bar').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.s)return setShape(b.dataset.s);if(b.dataset.l)return setLayout(b.dataset.l);const a=b.dataset.a;if(a==='f'){showF=!showF;buildBar()}else if(a==='i')panel==='ins'?closePan():showIns();else panel==='rules'?closePan():showRules()});
+$('#flt').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const v=b.dataset.f;if(v==='clear')F={res:'all',side:'all',ff:'all',why:'all'};else{const[k,x]=v.split(':');F[k]=F[k]===x?'all':x}buildBar();flashLit();dirty=true});
+function flashLit(){const t=performance.now();N.forEach(n=>{if(lit(n))n.fl=t})}
+// ---------- replay
+sc.oninput=()=>{scrub=+sc.value;N[scrub-1].fl=N[scrub-1].bt=performance.now();buildDoc();dirty=true};
+$('#play').onclick=()=>{if(playing){clearInterval(playing);playing=null;$('#play').textContent='▶ REPLAY';return}if(scrub>=NT){scrub=0;gf=0;closePan();dirty=true}$('#play').textContent='❚❚ PAUSE';
+ playing=setInterval(()=>{scrub++;sc.value=scrub;N[scrub-1].fl=N[scrub-1].bt=performance.now();if(shape!=='brain')bolts.push({n:scrub-1,t:performance.now(),d:320});buildDoc();dirty=true;if(scrub>=NT){clearInterval(playing);playing=null;$('#play').textContent='▶ REPLAY'}},190)};
+
+// ---------- boot
+window.__check=DAY.map(D=>D.pnl).join()+'|'+cum+'|'+N.filter(n=>n.win).length;
+sc.max=NT;sc.value=NT;$('#tot').textContent=f(cum);if(cum<0)$('#tot').style.color='#ffb03a';
+N.forEach(n=>n.bt=-1e9);resize();setShape('fusion');[...N,...DAY].forEach(o=>{o.x=o.tx;o.y=o.ty;o.z=o.tz});
+(function loop(){let mv=false;
+ if(!dr&&(Math.abs(vy)>.0004||Math.abs(vp)>.0004)){cam.yaw+=vy;cam.pit=Math.max(-1.2,Math.min(1.2,cam.pit+vp));T.yaw=cam.yaw;T.pit=cam.pit;vy*=.93;vp*=.93;mv=true}
+ for(const k in T){const d=T[k]-cam[k];if(Math.abs(d)>(k==='yaw'||k==='pit'||k==='zoom'?.0008:.2)){cam[k]+=d*.1;mv=true}else cam[k]=T[k]}
+ for(const o of N){const ax=o.tx-o.x,ay=o.ty-o.y,az=o.tz-o.z;if(Math.abs(ax)>.2||Math.abs(ay)>.2||Math.abs(az)>.2){o.x+=ax*.1;o.y+=ay*.1;o.z+=az*.1;mv=true}}
+ for(const o of DAY){const ax=o.tx-o.x,ay=o.ty-o.y,az=o.tz-o.z;if(Math.abs(ax)>.2||Math.abs(ay)>.2||Math.abs(az)>.2){o.x+=ax*.1;o.y+=ay*.1;o.z+=az*.1;mv=true}}
+ for(const k in lay){const t=k===layout?1:0;if(Math.abs(lay[k]-t)>.01){lay[k]+=(t-lay[k])*.1;mv=true}else lay[k]=t}
+ const gt=scrub/NT;if(Math.abs(gt-gf)>.002){gf+=(gt-gf)*.08;mv=true}else gf=gt;const now=performance.now();if(pulses.length||sigs.length||bolts.length||N.some(n=>now-n.fl<620||(now-n.bt<950&&n.i<scrub)))mv=true;
+ if(mv||dirty){dirty=false;draw()}requestAnimationFrame(loop)})();
+// ---------- pick up new trades: reload when the Daily notes changed (checked when the page is looked at again, and every 10 min)
+const SIG=JSON.stringify(DATA);let lastChk=Date.now();
+const fresh=async()=>{if(playing||document.hidden||Date.now()-lastChk<60000)return;lastChk=Date.now();try{if(JSON.stringify(await getData())!==SIG)location.reload()}catch(e){}};
+document.addEventListener('visibilitychange',fresh);addEventListener('focus',fresh);setInterval(fresh,600000);
+})();
+</script></body></html>
