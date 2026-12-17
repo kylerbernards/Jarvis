@@ -125,3 +125,12 @@ def test_page_is_the_approved_design_and_is_fed_live():
     assert "/atlas/data" in page and "const RAW=[" not in page and "26,2" not in page   # no baked-in trades
     assert "requestAnimationFrame" in page and "if(mv||dirty)" in page   # only redraws when something changes
     assert "Replay EST" not in page and "replay_est" not in page   # Kyler: no replay estimates on it
+
+
+def test_full_screen_page_has_a_corner_close_button():
+    # Kyler 2026-12-16: sliding the mouse to the top corner shows a close button.
+    from pathlib import Path
+    page = (Path(__file__).parent.parent / "ultron" / "hud" / "atlas.html").read_text(encoding="utf-8")
+    assert 'id="xzone"' in page and 'id="xbtn"' in page
+    assert "window.close()" in page
+    assert "window.top!==window" in page  # never shown inside the Obsidian note
