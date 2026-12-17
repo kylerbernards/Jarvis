@@ -134,3 +134,10 @@ def test_full_screen_page_has_a_corner_close_button():
     assert 'id="xzone"' in page and 'id="xbtn"' in page
     assert "window.close()" in page
     assert "window.top!==window" in page  # never shown inside the Obsidian note
+
+
+def test_fusion_ring_looks_powered_on_while_idle():
+    # Kyler 2026-12-16: the ring should look on, with the plasma and the bolt always moving.
+    page = (HUD / "atlas.html").read_text(encoding="utf-8")
+    assert "shape==='fusion'&&layout==='map'&&!document.hidden)mv=true" in page
+    assert "f2.ph+fl" in page and "wob(i,0,sd)" in page
