@@ -3,6 +3,7 @@
 Endpoints
   GET  /health                 liveness check
   GET  /hud                    the visual interface (see hud_routes.py)
+  GET  /atlas                  the Atlas trading fusion ring shown in Obsidian (see atlas.py)
   POST /brief                  startup brief (used by the clap launcher)      [token]
   POST /chat                   talk to Ultron                                  [token]
   POST /chat/stream            talk by voice: the reply streams as it's written [token]
@@ -41,6 +42,7 @@ from pydantic import BaseModel
 
 from .agent import Brain
 from .bridge import create_bridge
+from .atlas import build_atlas_router, ensure_view_note
 from .hud_routes import build_hud_router
 from .voice import Voice
 from .canvas_routes import build_canvas_router
@@ -593,6 +595,7 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
     app.include_router(build_hud_router(brain, require_token, voice))
     app.include_router(build_spotify_router(svc.spotify, settings.token, require_token))
     app.include_router(build_canvas_router(svc.canvas, require_token))
+    app.include_router(build_atlas_router(svc.notes, settings))
 
     oauth = OAuth(svc.store, settings.token, settings.public_base_url)
     app.include_router(build_router(oauth))
@@ -605,6 +608,10 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
         svc.sync_memory_note()
     except Exception as exc:
         svc.store.audit("ultron", "tool_error", f"obsidian webdav: {exc}")
+    try:  # the note that shows the Atlas fusion ring inside Obsidian
+        ensure_view_note(svc.notes, settings)
+    except Exception as exc:
+        svc.store.audit("ultron", "tool_error", f"atlas note: {exc}")
     app.add_middleware(AddMcpSlash, prefixes=(f"/mcp/{settings.token}", "/mcp"))
     return app
 
