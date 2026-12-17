@@ -34,6 +34,14 @@ $lnk.Arguments = "`"$here\ultron_launcher.py`""
 $lnk.WorkingDirectory = $here
 $lnk.Save()
 
+# Ctrl+Shift+T opens the Atlas fusion ring in Obsidian (its own tiny background helper, see ring_hotkey.py)
+$ring = $shell.CreateShortcut("$startup\Ultron Ring Hotkey.lnk")
+$ring.TargetPath = "$here\.venv\Scripts\pythonw.exe"
+$ring.Arguments = "`"$here\ring_hotkey.py`""
+$ring.WorkingDirectory = $here
+$ring.Save()
+Start-Process -FilePath "$here\.venv\Scripts\pythonw.exe" -ArgumentList "`"$here\ring_hotkey.py`"" -WorkingDirectory $here
+
 Write-Host "Testing: Ultron's interface should open now..."
 & "$here\.venv\Scripts\python.exe" "$here\ultron_launcher.py" --test
 

@@ -253,3 +253,13 @@ def test_ctrl_space_space_starts_ultron():
     src = (ROOT / "launcher" / "ultron_launcher.py").read_text()
     assert "def hotkey_loop" in src and "0x20" in src and "0x11" in src and 'trigger("Ctrl+Space twice")' in src
     assert "threading.Thread(target=hotkey_loop" in src
+
+
+def test_ctrl_shift_t_opens_the_fusion_ring():
+    """Kyler 2026-12-16: Ctrl+Shift+T opens the Atlas fusion ring in Obsidian from anywhere, and gives up its old
+    meaning (reopen a closed browser tab). It runs beside the clap launcher, never inside it."""
+    src = (ROOT / "launcher" / "ring_hotkey.py").read_text()
+    assert 'RING_URL = "obsidian://open?vault=Ultron&file=Atlas%20Trading%2FFusion%20Ring"' in src
+    assert "RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_T)" in src and "VK_T = 0x54" in src
+    assert "ring_hotkey" not in (ROOT / "launcher" / "ultron_launcher.py").read_text()
+    assert "Ultron Ring Hotkey.lnk" in (ROOT / "launcher" / "install_windows.ps1").read_text()
