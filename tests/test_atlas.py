@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from fakes import FakeCalendar, FakeMail
 from ultron.agent import Brain
-from ultron.atlas import VIEW_NOTE, atlas_key, dashboard_data, ensure_view_note, parse_daily, parse_rules
+from ultron.atlas import VIEW_NOTE, atlas_key, dashboard_data, ensure_view_note, parse_daily, parse_dashboard_notes, parse_rules
 from ultron.config import Settings
 from ultron.server import create_app
 from ultron.services import Ultron
@@ -55,6 +55,73 @@ RULES = """# Atlas Live Rules
 |---|---|
 | Stop | 40 points |
 | Daily floor | trading halts after a **\u2212$300 daily loss** |
+"""
+
+
+FULL_DAY = """---
+date: 2026-12-16
+pnl_fact: -239.92
+replay_est: -301.6
+kill_hit: yes
+contract: MNQH7
+---
+> [!tip] In plain words
+> Line one.
+> Line two.
+
+## What happened
+
+9 round trips.
+
+![[2026-12-16.png]]
+
+## Day numbers
+
+| Item | Value |
+|---|---|
+| Net P&L | **-$239.92 FACT** |
+| Balance start \u2192 end | $1,980.38 \u2192 $1,740.46 FACT |
+
+## Trades
+
+| # | Entry PT | Exit PT | Side | Entry | Exit | P&L FACT | Fade/follow EST | Exit reason |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 07:00 | 07:02 | Short | 26,217.75 | 26,255.50 | \u2212$77.38 | follow | bracket stop |
+
+## Live vs replay (reconcile)
+
+- Replay of the rules: \u2212$301.60 EST (9 trades).
+- Engine book (full live window): \u2212$301.10 EST (9 trades).
+
+| Source | Amount |
+|---|---|
+| Entry fills | +$22.00 |
+
+Daily kill (\u2212$300): HIT at 10:47:34 PT.
+
+## Tonight's deploy
+
+A safety fix.
+- Audit fixes: x
+"""
+RULES_FULL = RULES + """
+Size, kill level and added capital stay as above.
+
+> [!warning] Access
+> **A1.** Read-only for Atlas.
+> **A2.** No hand orders.
+"""
+DASH = """# Atlas Trading Dashboard
+
+| Day | P&L |
+|---|---|
+| [[2026-12-09]] | +$1 |
+
+Live has kept about 48% of the replay total.
+
+Dec 12\u201313 was a weekend.
+
+See [[Rules]] for the live rules.
 """
 
 
@@ -118,13 +185,18 @@ def test_the_obsidian_note_is_written_once_and_atlas_notes_are_never_touched(tmp
     assert ensure_view_note(svc.notes, no_base) is False   # no public address, no note
 
 
-def test_page_is_the_approved_design_and_is_fed_live():
+def test_page_is_the_atlas_apollo_ring_and_is_fed_live():
+    # Kyler 2026-12-18 replaced the old ring with the Atlas + Apollo model (one top-down Fusion Ring, two coils per day).
     page = (HUD / "atlas.html").read_text(encoding="utf-8")
-    assert "['fusion','FUSION RING'],['brain','BRAIN']" in page and "setShape('fusion')" in page   # opens on the fusion ring
-    assert "ARC REACTOR" not in page and "SUPERNOVA" not in page   # Kyler had both tabs removed
-    assert "/atlas/data" in page and "const RAW=[" not in page and "26,2" not in page   # no baked-in trades
-    assert "requestAnimationFrame" in page and "if(mv||dirty)" in page   # only redraws when something changes
-    assert "Replay EST" not in page and "replay_est" not in page   # Kyler: no replay estimates on it
+    assert "/atlas/data" in page and "DATA.days||[]).slice(-6)" in page   # last 6 trading days, fed live
+    assert "26,531" not in page and "904.36" not in page   # no baked-in trades or totals
+    assert "const S={yaw:.4,pit:1.5," in page   # opens in the top view every time (Kyler)
+    assert 'data-m="0"' in page and 'data-m="1"' in page and 'data-m="both"' in page   # ATLAS / BOTH / APOLLO switch
+    assert "openDV(" in page and "double-tap a day" in page   # double-tap a day opens the full-screen report
+    assert "['dum','DUMMIES']" in page and "['rul','RULES']" in page and "['all','ALL DAYS']" in page   # report tabs
+    assert "\u25a4 CHARTS" in page or "▤ CHARTS" in page   # the CHARTS page
+    assert "'190,140,255'" in page and "95,233,255" in page   # Apollo purple, Atlas blue
+    assert "requestAnimationFrame" in page
 
 
 def test_full_screen_page_has_a_corner_close_button():
@@ -136,8 +208,25 @@ def test_full_screen_page_has_a_corner_close_button():
     assert "window.top!==window" in page  # never shown inside the Obsidian note
 
 
-def test_fusion_ring_looks_powered_on_while_idle():
-    # Kyler 2026-12-16: the ring should look on, with the plasma and the bolt always moving.
+def test_ring_keeps_moving_and_the_page_refreshes_itself():
+    # Kyler 2026-12-16: the ring should look on, with the plasma always moving.
     page = (HUD / "atlas.html").read_text(encoding="utf-8")
-    assert "shape==='fusion'&&layout==='map'&&!document.hidden)mv=true" in page
-    assert "f2.ph+fl" in page and "wob(i,0,sd)" in page
+    assert "f2.ph+now*.0006" in page and "requestAnimationFrame(loop)" in page
+    assert "location.reload()" in page   # new Daily notes show up without reopening it
+
+
+def test_the_full_day_report_comes_from_the_notes():
+    d = parse_daily(FULL_DAY)
+    assert d["pnl"] == -239.92 and d["contract"] == "MNQH7" and d["replay"] == -301.6 and d["eng"] == -301.1
+    assert d["plain"] == ["Line one.", "Line two."] and d["what"] == "9 round trips."
+    assert d["killtxt"] == "HIT at 10:47:34 PT"
+    assert d["nums"] == [["Net P&L", "-$239.92 FACT"], ["Balance start \u2192 end", "$1,980.38 \u2192 $1,740.46 FACT"]]
+    assert d["recon"][0].startswith("Replay of the rules") and "Entry fills: +$22.00" in d["recon"]
+    assert d["deploy"].startswith("A safety fix")
+
+
+def test_rules_guardrails_and_dashboard_notes_are_read():
+    r = parse_rules(RULES_FULL)
+    assert r["guards"] == [{"title": "Access", "items": ["A1. Read-only for Atlas.", "A2. No hand orders."]}]
+    assert r["note"].startswith("Size, kill level")
+    assert parse_dashboard_notes(DASH) == ["Live has kept about 48% of the replay total.", "Dec 12\u201313 was a weekend."]

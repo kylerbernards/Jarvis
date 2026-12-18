@@ -5,7 +5,8 @@ live from the Daily notes the Atlas trading system writes into the vault, so it 
 Read-only: nothing here trades, and nothing here changes the Atlas notes.
 
   GET /atlas        the page (no data in it)
-  GET /atlas/data   the trades, parsed from "Atlas Trading/Daily/*.md"   [dashboard key or token]
+  GET /atlas/data   the days (trades, plain-words story, report numbers), the rules and the Dashboard notes,
+                    all parsed from the Atlas Trading notes   [dashboard key or token]
 
 Atlas rewrites Dashboard.md every day, so the page lives in its own note ("Atlas Trading/Fusion
 Ring.md"), which Ultron writes once at start-up. The note carries a read-only key that only opens
@@ -31,6 +32,7 @@ PAGE = Path(__file__).parent / "hud" / "atlas.html"
 DAILY_DIR = "Atlas Trading/Daily"
 RULES_NOTE = "Atlas Trading/Rules.md"
 VIEW_NOTE = "Atlas Trading/Fusion Ring.md"
+DASH_NOTE = "Atlas Trading/Dashboard.md"
 DAY_FILE = re.compile(r"^\d{4}-\d{2}-\d{2}\.md$")
 NO_CACHE = {"Cache-Control": "no-cache"}
 
@@ -68,6 +70,29 @@ def _table(text: str, first_header: str) -> tuple[list[str], list[list[str]]]:
                 rows.append(_cells(row))
             return [h.lower() for h in _cells(line)], rows
     return [], []
+
+
+def _section(text: str, title: str) -> list[str]:
+    """The lines under the '## title' heading, up to the next heading."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith("## ") and line[3:].strip().lower().startswith(title.lower()):
+            out = []
+            for nxt in lines[i + 1:]:
+                if nxt.startswith("#") or nxt.strip() == "---":
+                    break
+                out.append(nxt)
+            return out
+    return []
+
+
+def _clean(s: str) -> str:
+    return re.sub(r"\[\[([^\]|]+)(?:\|[^\]]*)?\]\]", r"\1", s.replace("**", "")).strip()
+
+
+def _front(text: str, key: str) -> str:
+    m = re.search(rf"^{key}:\s*(.+?)\s*$", text, re.M)
+    return m.group(1) if m else ""
 
 
 def parse_daily(text: str) -> dict | None:
@@ -111,8 +136,29 @@ def parse_daily(text: str) -> dict | None:
                        row[idx[6]].lower() if idx[6] >= 0 else "", row[idx[7]] if idx[7] >= 0 else ""])
     if not trades:
         return None
+    what = " ".join(_clean(x) for x in _section(text, "What happened") if x.strip() and not x.startswith("!["))
+    recon: list[str] = []
+    for x in _section(text, "Live vs replay"):
+        x = x.strip()
+        if x.startswith("- "):
+            recon.append(_clean(x[2:]))
+        elif x.startswith("|") and not re.match(r"^\|[-| ]+\|$", x):
+            c = _cells(x)
+            if len(c) >= 2 and c[0].lower() != "source":
+                recon.append(f"{_clean(c[0])}: {_clean(c[1])}")
+        elif x and not x.startswith("Daily kill"):
+            recon.append(_clean(x))
+    killtxt = re.search(r"Daily kill[^:\n]*:\s*([^\n]+?)\.?\s*$", text, re.M)
+    nums = [[_clean(r[0]), _clean(r[1])] for r in _table(text, "Item")[1] if len(r) >= 2]
+    deploy = " ".join(_clean(x.lstrip("- ")) for x in _section(text, "Tonight") if x.strip())
+    engine = re.search(r"Engine book[^:\n]*:\s*([+\-\u2212]\$[\d,]+(?:\.\d+)?)", text)
     return {"d": day, "w": date.fromisoformat(day).strftime("%a"), "mv": move.group(0) if move else "",
-            "kill": 1 if kill else 0, "story": plain, "t": trades}
+            "kill": 1 if kill else 0, "story": plain, "t": trades,
+            "pnl": _number(_front(text, "pnl_fact") or "") if _front(text, "pnl_fact") else None,
+            "contract": _front(text, "contract"), "replay": _number(_front(text, "replay_est") or "x") if _front(text, "replay_est") else None,
+            "plain": [s for s in story if s], "what": what, "recon": recon, "nums": nums, "deploy": deploy,
+            "killtxt": killtxt.group(1) if killtxt else ("HIT" if kill else "not hit"),
+            "eng": _number(engine.group(1)) if engine else None}
 
 
 def parse_rules(text: str) -> dict:
@@ -120,7 +166,30 @@ def parse_rules(text: str) -> dict:
     _, rows = _table(text, "Rule")
     asof = re.search(r"in force as of ([^.(]+)", text)
     clean = lambda s: s.replace("**", "").strip()
-    return {"asof": clean(asof.group(1)) if asof else "", "rows": [[clean(r[0]), clean(r[1])] for r in rows if len(r) >= 2]}
+    guards, lines = [], text.splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith("> [!warning]"):
+            items = []
+            for nxt in lines[i + 1:]:
+                if not nxt.startswith(">"):
+                    break
+                if nxt[1:].strip():
+                    items.append(clean(nxt[1:]))
+            guards.append({"title": line.split("]", 1)[1].strip(), "items": items})
+    note = next((clean(x) for x in lines if x.startswith("Size, kill level")), "")
+    return {"asof": clean(asof.group(1)) if asof else "", "rows": [[clean(r[0]), clean(r[1])] for r in rows if len(r) >= 2],
+            "guards": guards, "note": note}
+
+
+def parse_dashboard_notes(text: str) -> list[str]:
+    """The plain paragraphs Atlas writes under the Dashboard table (live-vs-replay summary, weekend note...)."""
+    out = []
+    for line in text.splitlines():
+        t = line.strip()
+        if not t or t[0] in "|#>!-" or t.startswith("See [[") or t.startswith("---"):
+            continue
+        out.append(_clean(t))
+    return out
 
 
 def dashboard_data(notes: Notes) -> dict:
@@ -134,8 +203,10 @@ def dashboard_data(notes: Notes) -> dict:
                 if day:
                     days.append(day)
     rules_path = notes.root.joinpath(*RULES_NOTE.split("/"))
-    rules = parse_rules(rules_path.read_text(encoding="utf-8", errors="replace")) if rules_path.is_file() else {"asof": "", "rows": []}
-    return {"days": days, "rules": rules}
+    rules = parse_rules(rules_path.read_text(encoding="utf-8", errors="replace")) if rules_path.is_file() else {"asof": "", "rows": [], "guards": [], "note": ""}
+    dash_path = notes.root.joinpath(*DASH_NOTE.split("/"))
+    dash = parse_dashboard_notes(dash_path.read_text(encoding="utf-8", errors="replace")) if dash_path.is_file() else []
+    return {"days": days, "rules": rules, "dash": dash}
 
 
 def public_base(settings: Settings) -> str:
