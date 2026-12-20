@@ -71,7 +71,7 @@ document.getElementById('xbtn').addEventListener('click',function(){window.close
 setTimeout(function(){if(document.fullscreenElement)document.exitFullscreen();},300);});})();
 </script>
 <canvas id="c"></canvas>
-<div class="brand">ULTRON · TRADING CORE<small>last 6 trading days · Apollo is sample data until it goes live</small></div>
+<div class="brand">ULTRON · TRADING CORE<small>coils: last 6 trading days · profit: all days · Apollo is sample data until it goes live</small></div>
 <div class="sw" id="sw"><button data-m="0" style="--c:#5fe9ff">ATLAS</button><button data-m="both" class="on">BOTH</button><button data-m="1" style="--c:#b98cff">APOLLO</button></div><div class="top"><button class="chip" id="back" style="display:none">⬡ BACK TO STACK</button><button class="chip" id="reset">⟲ RESET VIEW</button></div>
 <div class="ov" id="tot"><div class="k">COMBINED PROFIT</div><div class="n" id="totN"></div><div class="s" id="totS"></div><div class="bar" id="bar"><i id="bA" style="background:#5fe9ff"></i><i id="bW" style="background:#b98cff"></i></div></div>
 <div class="ov" id="oA"></div><div class="ov" id="oW"></div>
@@ -107,14 +107,15 @@ const fmtP=n=>Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumF
 const numRow=(d,re)=>{const r=(d.nums||[]).find(x=>re.test(x[0]));return r?r[1].replace(/\s*FACT/,''):''};
 const REAL=DAYS.map((d,k)=>({k,pnl:d.pnl==null?r2(d.t.reduce((a,t)=>a+t[5],0)):d.pnl,contract:d.contract||'',replay:d.replay==null?0:d.replay,kill:d.killtxt||(d.kill?'HIT':'not hit'),plain:d.plain&&d.plain.length?d.plain:[d.story],what:d.what||'',
  trades:d.t.map(t=>({t:t[0],x:t[1],side:t[2],ein:fmtP(t[3]),eout:fmtP(t[4]),p:String(t[5]),ff:t[6],why:t[7]})),recon:d.recon||[],extra:{bal:numRow(d,/balance/i),dd:numRow(d,/drawdown/i),deploy:d.deploy||''}}));
+const ATOT=r2((DATA.days||[]).reduce((a,d)=>a+(d.pnl==null?d.t.reduce((x,t)=>x+t[5],0):d.pnl),0));
 const BOTS=[
  {id:'A',name:'ATLAS',hex:'#5fe9ff',dx:.27,days:[[0],[0],[0],[0],[0],[0]]},
  {id:'W',name:'APOLLO',hex:'#b98cff',sample:1,dx:.73,days:[[412.5,2,.5,150],[-180,3,.33,180],[96,2,.5,120],[730,4,.5,200],[-95.5,2,0,95.5],[318,3,.66,140]]}];
-BOTS.forEach((b,i)=>{b.i=i;b.sh=i?3:-3;b.noT=!!i;b.vis=1;b.vt=1;b.pal=PAL[b.id];b.D=b.days.map((d,k)=>i===0?({k,l:DL[k][0],w:DL[k][1],p:REAL[k].pnl,n:REAL[k].trades.length,R:REAL[k],T:REAL[k].trades.map(t=>({t:t.t,x:t.x,side:t.side,p:+t.p,ein:t.ein,eout:t.eout,ff:t.ff,why:t.why}))}):({k,l:DL[k][0],w:DL[k][1],p:d[0],n:d[1],T:mk(d[0],d[1],d[2],d[3],20)}));b.total=r2(b.D.reduce((a,d)=>a+d.p,0));b.all=b.D.flatMap(d=>d.T);b.wr=Math.round(b.all.filter(t=>t.p>0).length/b.all.length*100);
+BOTS.forEach((b,i)=>{b.i=i;b.sh=i?3:-3;b.noT=!!i;b.vis=1;b.vt=1;b.pal=PAL[b.id];b.D=b.days.map((d,k)=>i===0?({k,l:DL[k][0],w:DL[k][1],p:REAL[k].pnl,n:REAL[k].trades.length,R:REAL[k],T:REAL[k].trades.map(t=>({t:t.t,x:t.x,side:t.side,p:+t.p,ein:t.ein,eout:t.eout,ff:t.ff,why:t.why}))}):({k,l:DL[k][0],w:DL[k][1],p:d[0],n:d[1],T:mk(d[0],d[1],d[2],d[3],20)}));b.total=r2(b.D.reduce((a,d)=>a+d.p,0));b.hl=i===0?ATOT:b.total;b.all=b.D.flatMap(d=>d.T);b.wr=Math.round(b.all.filter(t=>t.p>0).length/b.all.length*100);
  Object.assign(b,{x:0,y:0,e:0,det:false,sel:-1,tsc:1,sc:1,tx:0,ty:0,yaw:.35,pit:.42,roll:0,vx:0,s:.5});
  b.fil=[];for(let j=0;j<44;j++){const rho=4+Math.pow(rnd(),.8)*42;b.fil.push({rho,ph:rnd()*6.283,q:rnd()<.5?3:4,cl:rho<12?0:rho<24?1:rho<35?2:3})}
  b.zz=[];for(let q=0;q<12;q++)b.zz.push([...Array(6)].map(()=>[jt(9),jt(9)]))});
-const COMB=r2(BOTS[0].total+BOTS[1].total);
+const COMB=r2(BOTS[0].hl+BOTS[1].hl);
 // ---------- canvas + layout
 const c=$('#c'),g=c.getContext('2d');let W=1,H=1,K=1,disp=0,gf=0,last=performance.now(),z=[0,1],hov=null,drag=null,tY=380,PT=new Map(),pinch=null;
 const R=300,r=66,rc=90,NS=96,du=6.2832/NS,fy=128,SW=Math.PI/3,OUT=R+rc+34;
@@ -198,7 +199,7 @@ const bigS=()=>Math.min(W*.25,H*.38)/OUT,parkS=()=>Math.min(W*.075,H*.14)/OUT,pa
 const stackV=()=>{const a=(typeof DV!=='undefined'&&DV)?DV.a:0,e=a*a*(3-2*a);return{x:lerp(W/2+S.px,W*.13,e),y:lerp(H/2+S.py,H*.84,e),s:dockS()*S.zoom*lerp(1,.27,e),yaw:S.yaw,pit:S.pit,roll:0}};
 const stars=Array.from({length:180},()=>[rnd(),rnd(),rnd()]);
 const bounds=b=>({Rx:Math.max(OUT*b.s,42),Ry:Math.max(OUT*b.s*Math.sin(b.pit)+(rc+60)*b.s*Math.cos(b.pit),42)});
-function drawCore(now,al){if(al<.02)return;const V=stackV(),{pr}=view(V),s=V.s,P0=pr(0,0,0),a=al*cl(gf*2),shA=BOTS[0].total/(Math.abs(BOTS[0].total)+Math.abs(BOTS[1].total));
+function drawCore(now,al){if(al<.02)return;const V=stackV(),{pr}=view(V),s=V.s,P0=pr(0,0,0),a=al*cl(gf*2),shA=BOTS[0].hl/(Math.abs(BOTS[0].hl)+Math.abs(BOTS[1].hl));
  g.globalCompositeOperation='lighter';
  if(G){const a1=pr(0,-G+60,0),a2=pr(0,G-60,0);for(const[w,o]of[[22,.035],[7,.1],[1.2,.5]]){g.strokeStyle=`rgba(150,235,255,${o*a})`;g.lineWidth=w*s;g.beginPath();g.moveTo(a1[0],a1[1]);g.lineTo(a2[0],a2[1]);g.stroke()}
  [[-1,'95,233,255'],[1,'190,140,255']].forEach(([sg,col])=>{for(let j=0;j<2;j++){const hp=t=>{const rho=50*(1-t*.65),ph=j*Math.PI+t*9.5-sg*now*.0018;return pr(rho*Math.cos(ph),sg*((G-60)*(1-t)+16*t),rho*Math.sin(ph))};
@@ -229,12 +230,12 @@ function draw(now){g.setTransform(K,0,0,K,0,0);g.fillStyle='#000';g.fillRect(0,0
  const tot=$('#tot'),P0=ps(0,0,0),sc=lerp(CL(.45,1.15,470*P0[2]*.85/240),.62,m);
  tot.style.left=lerp(P0[0],W/2,m)+'px';tot.style.top=lerp(P0[1],72,m)+'px';tot.style.transform=`translate(-50%,-50%) scale(${sc})`;
  disp+=(COMB-disp)*.1;if(Math.abs(COMB-disp)<.5)disp=COMB;$('#totN').textContent=f(disp);$('#totN').style.color='#2ee59d';
- $('#totS').innerHTML=`<b style="color:#5fe9ff">Atlas ${f(BOTS[0].total)}</b> &nbsp;·&nbsp; <b style="color:#b98cff">Apollo ${f(BOTS[1].total)}</b>`;
- const shA=BOTS[0].total/COMB*100;$('#bA').style.width=shA+'%';$('#bW').style.width=(100-shA)+'%';$('#bar').style.opacity=m;$('#tot').style.opacity=cl(gf*2);
+ $('#totS').innerHTML=`<b style="color:#5fe9ff">Atlas ${f(BOTS[0].hl)}</b> &nbsp;·&nbsp; <b style="color:#b98cff">Apollo ${f(BOTS[1].hl)}</b>`;
+ const shA=BOTS[0].hl/COMB*100;$('#bA').style.width=shA+'%';$('#bW').style.width=(100-shA)+'%';$('#bar').style.opacity=m;$('#tot').style.opacity=cl(gf*2);
  BOTS.forEach(b=>{const o=$('#o'+b.id),t=$('#t'+b.id),B=bounds(b),parked=mode==='focus'&&foc!==b.i;
   o.style.left=b.x+'px';o.style.top=(b.y-b.s*20)+'px';o.style.opacity=cl((b.e-.6)/.4);o.style.transform=`translate(-50%,-50%) scale(${Math.min(1,.5+b.s*.7)})`;
-  o.innerHTML=`<div class="k" style="color:${b.hex}">${b.name}${b.sample?'<span class="samp">SAMPLE</span>':''}</div><div class="n" style="color:${b.total>=0?'#2ee59d':'#ffb03a'}">${f(b.total)}</div><div class="s">${b.all.length} trades · ${b.wr}% win rate</div>`;
-  t.innerHTML=`${b.name}${b.sample?'<span class="samp">SAMPLE</span>':''}<b>${f(b.total)}</b><span style="color:#6c7389">${b.all.length} trades · ${b.wr}% win</span>`;
+  o.innerHTML=`<div class="k" style="color:${b.hex}">${b.name}${b.sample?'<span class="samp">SAMPLE</span>':''}</div><div class="n" style="color:${b.hl>=0?'#2ee59d':'#ffb03a'}">${f(b.hl)}</div><div class="s">${b.all.length} trades · ${b.wr}% win rate</div>`;
+  t.innerHTML=`${b.name}${b.sample?'<span class="samp">SAMPLE</span>':''}<b>${f(b.hl)}</b><span style="color:#6c7389">${b.all.length} trades · ${b.wr}% win</span>`;
   t.style.opacity=mode==='focus'&&foc===b.i?0:cl(gf*1.5);
   if(parked){t.style.left=Math.max(6,b.x-t.offsetWidth/2)+'px';t.style.top=(b.y+B.Ry+4)+'px'}else if(W<700){t.style.left=(b.i?W-t.offsetWidth-8:8)+'px';t.style.top=(b.y+B.Ry+10)+'px'}else{t.style.left=(b.i?Math.min(W-t.offsetWidth-8,b.x+B.Rx*.98+6):Math.max(8,b.x-B.Rx*.98-t.offsetWidth-6))+'px';t.style.top=(b.y-26)+'px'}});
  $('#back').style.display=mode==='focus'?'':'none';
