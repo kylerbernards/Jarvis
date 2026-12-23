@@ -71,7 +71,7 @@ document.getElementById('xbtn').addEventListener('click',function(){window.close
 setTimeout(function(){if(document.fullscreenElement)document.exitFullscreen();},300);});})();
 </script>
 <canvas id="c"></canvas>
-<div class="brand">ULTRON · TRADING CORE<small>coils: last 6 trading days · profit: all days · Apollo is sample data until it goes live</small></div>
+<div class="brand">ULTRON · TRADING CORE<small>coils: last 6 trading days · profit: all days · Apollo is blank until it goes live</small></div>
 <div class="sw" id="sw"><button data-m="0" style="--c:#5fe9ff">ATLAS</button><button data-m="both" class="on">BOTH</button><button data-m="1" style="--c:#b98cff">APOLLO</button></div><div class="top"><button class="chip" id="back" style="display:none">⬡ BACK TO STACK</button><button class="chip" id="reset">⟲ RESET VIEW</button></div>
 <div class="ov" id="tot"><div class="k">COMBINED PROFIT</div><div class="n" id="totN"></div><div class="s" id="totS"></div><div class="bar" id="bar"><i id="bA" style="background:#5fe9ff"></i><i id="bW" style="background:#b98cff"></i></div></div>
 <div class="ov" id="oA"></div><div class="ov" id="oW"></div>
@@ -90,7 +90,7 @@ const DAYS=(DATA.days||[]).slice(-6);
 if(DAYS.length<6){say('Needs 6 trading days in the Daily notes ('+DAYS.length+' so far).');return}
 const $=s=>document.querySelector(s),r2=n=>Math.round(n*100)/100,lerp=(a,b,t)=>a+(b-a)*t,cl=v=>Math.max(0,Math.min(1,v));
 const f=n=>(n<0?'−$':'+$')+Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
-// ---------- data (Atlas daily totals real; trade order regenerated. Apollo = sample)
+// ---------- data (Atlas daily totals real; trade order regenerated. Apollo = blank (no data) until Kyler says otherwise)
 let seed=11;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647,jt=m=>(rnd()-.5)*2*m;
 const MON=d=>['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+d.slice(5,7)-1]+' '+(+d.slice(8));
 const DL=DAYS.map(d=>[MON(d.d),d.w]);
@@ -110,12 +110,12 @@ const REAL=DAYS.map((d,k)=>({k,pnl:d.pnl==null?r2(d.t.reduce((a,t)=>a+t[5],0)):d
 const ATOT=r2((DATA.days||[]).reduce((a,d)=>a+(d.pnl==null?d.t.reduce((x,t)=>x+t[5],0):d.pnl),0));
 const BOTS=[
  {id:'A',name:'ATLAS',hex:'#5fe9ff',dx:.27,days:[[0],[0],[0],[0],[0],[0]]},
- {id:'W',name:'APOLLO',hex:'#b98cff',sample:1,dx:.73,days:[[412.5,2,.5,150],[-180,3,.33,180],[96,2,.5,120],[730,4,.5,200],[-95.5,2,0,95.5],[318,3,.66,140]]}];
-BOTS.forEach((b,i)=>{b.i=i;b.sh=i?3:-3;b.noT=!!i;b.vis=1;b.vt=1;b.pal=PAL[b.id];b.D=b.days.map((d,k)=>i===0?({k,l:DL[k][0],w:DL[k][1],p:REAL[k].pnl,n:REAL[k].trades.length,R:REAL[k],T:REAL[k].trades.map(t=>({t:t.t,x:t.x,side:t.side,p:+t.p,ein:t.ein,eout:t.eout,ff:t.ff,why:t.why}))}):({k,l:DL[k][0],w:DL[k][1],p:d[0],n:d[1],T:mk(d[0],d[1],d[2],d[3],20)}));b.total=r2(b.D.reduce((a,d)=>a+d.p,0));b.hl=i===0?ATOT:b.total;b.all=b.D.flatMap(d=>d.T);b.wr=Math.round(b.all.filter(t=>t.p>0).length/b.all.length*100);
+ {id:'W',name:'APOLLO',hex:'#b98cff',blank:1,dx:.73,days:[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]]}];
+BOTS.forEach((b,i)=>{b.i=i;b.sh=i?3:-3;b.noT=!!i;b.vis=1;b.vt=1;b.pal=PAL[b.id];b.D=b.days.map((d,k)=>i===0?({k,l:DL[k][0],w:DL[k][1],p:REAL[k].pnl,n:REAL[k].trades.length,R:REAL[k],T:REAL[k].trades.map(t=>({t:t.t,x:t.x,side:t.side,p:+t.p,ein:t.ein,eout:t.eout,ff:t.ff,why:t.why}))}):({k,l:DL[k][0],w:DL[k][1],p:0,n:0,T:[]}));b.total=r2(b.D.reduce((a,d)=>a+d.p,0));b.hl=i===0?ATOT:b.total;b.all=b.D.flatMap(d=>d.T);b.wr=Math.round(b.all.filter(t=>t.p>0).length/b.all.length*100);
  Object.assign(b,{x:0,y:0,e:0,det:false,sel:-1,tsc:1,sc:1,tx:0,ty:0,yaw:.35,pit:.42,roll:0,vx:0,s:.5});
  b.fil=[];for(let j=0;j<44;j++){const rho=4+Math.pow(rnd(),.8)*42;b.fil.push({rho,ph:rnd()*6.283,q:rnd()<.5?3:4,cl:rho<12?0:rho<24?1:rho<35?2:3})}
  b.zz=[];for(let q=0;q<12;q++)b.zz.push([...Array(6)].map(()=>[jt(9),jt(9)]))});
-const COMB=r2(BOTS[0].hl+BOTS[1].hl);
+const COMB=r2(BOTS[0].hl); // Apollo blank: excluded from Combined Profit
 // ---------- canvas + layout
 const c=$('#c'),g=c.getContext('2d');let W=1,H=1,K=1,disp=0,gf=0,last=performance.now(),z=[0,1],hov=null,drag=null,tY=380,PT=new Map(),pinch=null;
 const R=300,r=66,rc=90,NS=96,du=6.2832/NS,fy=128,SW=Math.PI/3,OUT=R+rc+34;
@@ -188,8 +188,8 @@ function podSvg(k,w=184,h=44){const ser=BOTS.map(b=>{let c=0;return[0,...b.D[k].
  ser.forEach((a,i)=>{const n=a.length-1||1,pts=a.map((v,j)=>`${(j/n*(w-8)+4).toFixed(1)},${Y(v).toFixed(1)}`).join(' ');o+=`<polyline points="${pts}" fill="none" stroke="${BOTS[i].hex}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${w-4}" cy="${Y(a[a.length-1]).toFixed(1)}" r="3.5" fill="${BOTS[i].hex}"/>`});
  return`<svg width="${w}" height="${h}" style="display:block">${o}</svg>`}
 function podHtml(P){const k=P.k,mk=B=>{const d=B.D[k],T=d.T,best=T.reduce((a,t)=>t.p>a.p?t:a,T[0]),worst=T.reduce((a,t)=>t.p<a.p?t:a,T[0]),wn=T.filter(t=>t.p>0).length;
-  return`<div class="pr"><b style="color:${B.hex}">${B.name}</b><b class="${d.p>=0?'g':'o'}">${f(d.p)}</b></div>`};
- const dc=r2(BOTS[0].D[k].p+BOTS[1].D[k].p);
+  return`<div class="pr"><b style="color:${B.hex}">${B.name}</b><b class="${d.p>=0?'g':'o'}">${B.blank?'—':f(d.p)}</b></div>`};
+ const dc=r2(BOTS[0].D[k].p);
  return`<div class="ph"><span>${DL[k][1]} ${DL[k][0]}</span><b class="${dc>=0?'g':'o'}">${f(dc)}</b></div>${podSvg(k)}<div style="height:4px"></div>${mk(BOTS[0])}${mk(BOTS[1])}`}
 function podEl(P){if(!P.el){const e=document.createElement('div');e.className='pod';e.innerHTML=podHtml(P);document.body.appendChild(e);P.el=e}
  const a=P.dying?Math.max(0,Math.min(1,P.s/(podS()*.6))):1;P.el.style.opacity=a;P.el.style.transform=`translate(${(P.x-102).toFixed(1)}px,${(P.y-60).toFixed(1)}px)`;P.el.classList.toggle('sel',podSel===P)}
@@ -230,12 +230,12 @@ function draw(now){g.setTransform(K,0,0,K,0,0);g.fillStyle='#000';g.fillRect(0,0
  const tot=$('#tot'),P0=ps(0,0,0),sc=lerp(CL(.45,1.15,470*P0[2]*.85/240),.62,m);
  tot.style.left=lerp(P0[0],W/2,m)+'px';tot.style.top=lerp(P0[1],72,m)+'px';tot.style.transform=`translate(-50%,-50%) scale(${sc})`;
  disp+=(COMB-disp)*.1;if(Math.abs(COMB-disp)<.5)disp=COMB;$('#totN').textContent=f(disp);$('#totN').style.color='#2ee59d';
- $('#totS').innerHTML=`<b style="color:#5fe9ff">Atlas ${f(BOTS[0].hl)}</b> &nbsp;·&nbsp; <b style="color:#b98cff">Apollo ${f(BOTS[1].hl)}</b>`;
+ $('#totS').innerHTML=`<b style="color:#5fe9ff">Atlas ${f(BOTS[0].hl)}</b> &nbsp;·&nbsp; <b style="color:#b98cff">Apollo —</b>`;
  const shA=BOTS[0].hl/COMB*100;$('#bA').style.width=shA+'%';$('#bW').style.width=(100-shA)+'%';$('#bar').style.opacity=m;$('#tot').style.opacity=cl(gf*2);
  BOTS.forEach(b=>{const o=$('#o'+b.id),t=$('#t'+b.id),B=bounds(b),parked=mode==='focus'&&foc!==b.i;
   o.style.left=b.x+'px';o.style.top=(b.y-b.s*20)+'px';o.style.opacity=cl((b.e-.6)/.4);o.style.transform=`translate(-50%,-50%) scale(${Math.min(1,.5+b.s*.7)})`;
-  o.innerHTML=`<div class="k" style="color:${b.hex}">${b.name}${b.sample?'<span class="samp">SAMPLE</span>':''}</div><div class="n" style="color:${b.hl>=0?'#2ee59d':'#ffb03a'}">${f(b.hl)}</div><div class="s">${b.all.length} trades · ${b.wr}% win rate</div>`;
-  t.innerHTML=`${b.name}${b.sample?'<span class="samp">SAMPLE</span>':''}<b>${f(b.hl)}</b><span style="color:#6c7389">${b.all.length} trades · ${b.wr}% win</span>`;
+  o.innerHTML=`<div class="k" style="color:${b.hex}">${b.name}${b.blank?'<span class="samp">BLANK</span>':''}</div>${b.blank?'':`<div class="n" style="color:${b.hl>=0?'#2ee59d':'#ffb03a'}">${f(b.hl)}</div><div class="s">${b.all.length} trades · ${b.wr}% win rate</div>`}`;
+  t.innerHTML=`${b.name}${b.blank?'<span class="samp">BLANK</span>':''}${b.blank?'':`<b>${f(b.hl)}</b><span style="color:#6c7389">${b.all.length} trades · ${b.wr}% win</span>`}`;
   t.style.opacity=mode==='focus'&&foc===b.i?0:cl(gf*1.5);
   if(parked){t.style.left=Math.max(6,b.x-t.offsetWidth/2)+'px';t.style.top=(b.y+B.Ry+4)+'px'}else if(W<700){t.style.left=(b.i?W-t.offsetWidth-8:8)+'px';t.style.top=(b.y+B.Ry+10)+'px'}else{t.style.left=(b.i?Math.min(W-t.offsetWidth-8,b.x+B.Rx*.98+6):Math.max(8,b.x-B.Rx*.98-t.offsetWidth-6))+'px';t.style.top=(b.y-26)+'px'}});
  $('#back').style.display=mode==='focus'?'':'none';
@@ -320,7 +320,13 @@ function rpUpdate(){if(!DV)return;const r=DV.rp,T=DV.b.D[DV.k].T,B=rpB();const s
  const ph=dvEl.querySelector('#phl');if(ph){if(r&&DV.px){const x=DV.px.pl+(r.pos-DV.px.t0)/(DV.px.t1-DV.px.t0||1)*(DV.px.w-DV.px.pl-DV.px.pr);ph.setAttribute('x1',x);ph.setAttribute('x2',x);ph.style.display=''}else ph.style.display='none'}}
 dvEl.addEventListener('input',e=>{if(e.target.id==='rps'&&DV){const r=rpEnsure();r.pos=r.t0+e.target.value/1000*(r.t1-r.t0);r.play=false;DV.sliding=true;rpUpdate()}});
 dvEl.addEventListener('change',e=>{if(e.target.id==='rps'&&DV)DV.sliding=false});
-function renderDV(){const b=DV.b,k=DV.k,d=b.D[k],o=BOTS[1-b.i].D[k],T=d.T,n=T.length,Rp=d.R,tab=DV.tab||'sum';
+function renderBlankDV(){const b=DV.b,k=DV.k,tab=DV.tab||'sum',col=b.hex,body='<div class="dvtx" style="padding:20px">Apollo has no data yet. This section stays blank until it goes live.</div>';
+ dvEl.innerHTML=`<button id="dvx" data-a="x">✕ CLOSE</button><div class="dvp"><div class="dvtop">
+ <div class="dvtabs"><button data-a="bot" data-v="0" style="--c:#5fe9ff">ATLAS</button><button data-a="bot" data-v="1" class="on" style="--c:#b98cff">APOLLO</button></div>
+ <div class="dvdays">${[0,1,2,3,4,5].map(j=>`<button data-a="day" data-v="${j}" class="${j===k?'on':''}"><i>${DL[j][1]} ${DL[j][0].replace('Dec ','')}</i><b></b></button>`).join('')}</div>
+ <div class="dvh"><button class="dvnav" data-a="prev">◀</button><div><div class="dvt" style="color:${col}">${b.name} · ${DL[k][1]} ${DL[k][0]}</div><div class="dvn"></div></div><button class="dvnav" data-a="next">▶</button></div>
+ <div class="tabs">${[['sum','SUMMARY'],['dum','DUMMIES'],['tr','TRADES'],['rep','REPORT'],['all','ALL DAYS'],['rul','RULES']].map(([a,l])=>`<button data-a="tab" data-v="${a}" class="${tab===a?'on':''}">${l}</button>`).join('')}</div></div><div class="dvbody">${body}</div></div>`}
+function renderDV(){if(DV.b.blank)return renderBlankDV();const b=DV.b,k=DV.k,d=b.D[k],o=BOTS[1-b.i].D[k],T=d.T,n=T.length,Rp=d.R,tab=DV.tab||'sum';
  const sm=a=>a.reduce((s,t)=>s+t.p,0),pn=v=>+String(v).replace(/,/g,''),mins=(a,c)=>{const[h1,m1]=a.split(':').map(Number),[h2,m2]=c.split(':').map(Number);return(h2*60+m2)-(h1*60+m1)},tm=a=>{const[h,m]=a.split(':').map(Number);return h*60+m};
  const Wn=T.filter(t=>t.p>0),Ls=T.filter(t=>t.p<=0),best=T.reduce((a,t)=>t.p>a.p?t:a,T[0]),worst=T.reduce((a,t)=>t.p<a.p?t:a,T[0]);
  const pf=Ls.length&&sm(Ls)?r2(sm(Wn)/Math.abs(sm(Ls))):null,lg=T.filter(t=>t.side==='Long'),sh=T.filter(t=>t.side==='Short');
@@ -371,8 +377,8 @@ else if(tab==='all'){if(b.i!==0)body=`<div class="dvtx">Apollo is sample data. T
  else{if(Rp){const fees=r2(1.88*n),gross=r2(d.p+fees);body=`<div class="dvs" style="margin-top:0">WHAT HAPPENED</div><div class="dvtx">${Rp.what}</div><div class="dvs">DAY NUMBERS</div><table class="dvtb"><tr><td>Round trips / fills</td><td>${n} / ${n*2}</td></tr><tr><td>Wins / losses</td><td>${Wn.length} / ${Ls.length}</td></tr><tr><td>Gross P&amp;L</td><td>${f(gross)}</td></tr><tr><td>Fees</td><td>$${fees.toFixed(2)}</td></tr><tr><td><b>Net P&amp;L (FACT)</b></td><td><b class="${d.p>=0?'g':'o'}">${f(d.p)}</b></td></tr><tr><td>Contract</td><td>${Rp.contract}</td></tr><tr><td>Replay of the live rules</td><td>${f(Rp.replay)} EST</td></tr><tr><td>Engine book</td><td>${f(ENG[k])} EST</td></tr>${Rp.extra.bal?`<tr><td>Balance start → end</td><td>${Rp.extra.bal}</td></tr>`:''}<tr><td>Max drawdown in the day</td><td>${Rp.extra.dd||f(dd)}</td></tr><tr><td>Daily kill (−$300)</td><td>${Rp.kill}</td></tr></table><div class="dvs">LIVE VS REPLAY</div>${k===5?`<table class="dvtb" style="margin-bottom:8px"><tr><td>Entry fill prices vs the engine book's modeled entries</td><td>+$22.00</td></tr><tr><td>Exit fill prices vs the engine book's modeled exits</td><td>+$30.00</td></tr><tr><td>Fees: engine book assumes $2.90 per round trip, real fees were $1.88</td><td>+$9.18</td></tr><tr><td><b>Total broker − engine book</b></td><td><b>+$61.18</b></td></tr></table>`:''}<ul class="dvtx">${Rp.recon.map(x=>`<li>${x}</li>`).join('')}</ul>${Rp.extra.deploy?`<div class="dvs">TONIGHT'S DEPLOY</div><div class="dvtx">${Rp.extra.deploy}</div>`:''}<div class="dvtx" style="opacity:.55;margin-top:12px">FACT = confirmed by Tradovate fills. EST = replay, engine book or model. All times Pacific (PT). Daily kill (−$300): ${Rp.kill}. Needs Kyler: see the Rules tab.</div>`}else body=`<div class="dvtx">Apollo is sample data, so there is no written report yet. When it goes live, its daily report shows here like Atlas's.</div>`}
  dvEl.innerHTML=`<button id="dvx" data-a="x">✕ CLOSE</button><div class="dvp"><div class="dvtop">
  <div class="dvtabs"><button data-a="bot" data-v="0" class="${b.i===0?'on':''}" style="--c:#5fe9ff">ATLAS</button><button data-a="bot" data-v="1" class="${b.i===1?'on':''}" style="--c:#b98cff">APOLLO</button></div>
- <div class="dvdays">${[0,1,2,3,4,5].map(j=>`<button data-a="day" data-v="${j}" class="${j===k?'on':''}"><i>${DL[j][1]} ${DL[j][0].replace('Dec ','')}</i><b class="${b.D[j].p>=0?'g':'o'}">${b.D[j].p>=0?'+':'−'}${Math.round(Math.abs(b.D[j].p))}</b></button>`).join('')}</div>
- <div class="dvh"><button class="dvnav" data-a="prev">◀</button><div><div class="dvt" style="color:${col}">${b.name} · ${DL[k][1]} ${DL[k][0]}</div><div class="dvn ${d.p>=0?'g':'o'}">${f(d.p)}</div></div><button class="dvnav" data-a="next">▶</button></div>
+ <div class="dvdays">${[0,1,2,3,4,5].map(j=>`<button data-a="day" data-v="${j}" class="${j===k?'on':''}"><i>${DL[j][1]} ${DL[j][0].replace('Dec ','')}</i><b class="${b.D[j].p>=0?'g':'o'}">${b.blank?'':(b.D[j].p>=0?'+':'−')+Math.round(Math.abs(b.D[j].p))}</b></button>`).join('')}</div>
+ <div class="dvh"><button class="dvnav" data-a="prev">◀</button><div><div class="dvt" style="color:${col}">${b.name} · ${DL[k][1]} ${DL[k][0]}</div><div class="dvn ${d.p>=0?'g':'o'}">${b.blank?'':f(d.p)}</div></div><button class="dvnav" data-a="next">▶</button></div>
  <div class="tabs">${[['sum','SUMMARY'],['dum','DUMMIES'],['tr','TRADES'],['rep','REPORT'],['all','ALL DAYS'],['rul','RULES']].map(([a,l])=>`<button data-a="tab" data-v="${a}" class="${tab===a?'on':''}">${l}</button>`).join('')}</div></div><div class="dvbody">${body}</div></div>${rpHtml()}`;rpUpdate()}
 
 function dvDraw(P,V,now){const rp=V.rp,tmn=a=>{const[h,m]=a.split(':').map(Number);return h*60+m},d=V.b.D[V.k],T=d.T,stt=t=>!rp?2:rp.pos<tmn(t.t)?0:(rp.pos<tmn(t.x||t.t)?1:2),a=V.a,cx=P.x,cy=P.y,Rr=V.Rr*a,pos=d.p>=0,bc=V.b.i?'190,140,255':'95,233,255',col=bc;
@@ -459,9 +465,10 @@ function cpRenderPage(){const sel=CP.sel,S=cpStats(sel),both=sel.length===2,tabs
  if(CP.tab==='trd'){let T=S.T;const F=CP.filt;if(F==='win')T=T.filter(t=>t.p>0);else if(F==='loss')T=T.filter(t=>t.p<=0);else if(F==='Long'||F==='Short')T=T.filter(t=>t.side===F);else if(F[0]==='d')T=T.filter(t=>t.k===+F.slice(1));
   body=`<div class="chips2">${[['all','All'],['win','Wins'],['loss','Losses'],['Long','Long'],['Short','Short'],...DL.map((d,k)=>['d'+k,d[0]])].map(([v,l])=>`<button data-cf="${v}" class="${F===v?'on':''}">${l}</button>`).join('')}</div><div class="dvtx" style="margin:6px 0 8px;opacity:.7">${T.length} trades · ${f(r2(T.reduce((a,t)=>a+t.p,0)))}</div><div class="trl">${T.map(t=>`<div data-k="${t.k}" data-b="${t.i}"><span>${BOTS[t.i].name.slice(0,3)} ${DL[t.k][0]}</span><i>${t.t}${t.x!==t.t?'→'+t.x:''} <u class="${t.side==='Long'?'lo':'sh'}">${t.side}</u><em>${t.ein?t.ein+' → '+t.eout+' · '+t.ff+' · '+t.why:''}</em></i><b class="${t.p>0?'g':'p'}">${f(t.p)}</b></div>`).join('')}</div>`}
  else{const r=cpChart(CP.tab,sel);body=`<div class="cpbox">${r.html}</div>${r.note?`<div class="dvtx" style="margin-top:8px;opacity:.75">${r.note}</div>`:''}`}
+ const blankCP=!both&&sel[0]===1&&BOTS[1].blank;
  cpEl.innerHTML=`<div class="cph"><div class="cpt">CHARTS</div><div class="dvtabs cpb"><button data-cb="0" class="${!both&&sel[0]===0?'on':''}" style="--c:#5fe9ff">ATLAS</button><button data-cb="both" class="${both?'on':''}" style="--c:#2ee59d">BOTH</button><button data-cb="1" class="${!both&&sel[0]===1?'on':''}" style="--c:#b98cff">APOLLO</button></div><button id="cpx">✕ CLOSE</button></div>
- <div class="kps">${kpi('NET P&L',f(S.tot),S.tot>=0?'g':'o')}${kpi('TRADES',S.n)}${kpi('WIN RATE',S.wr+'%')}${kpi('PROFIT FACTOR',S.pf===null?'∞':S.pf)}${kpi('EXPECTANCY',f(S.exp)+'/tr')}${kpi('AVG WIN / LOSS',f(S.aw)+' / '+f(S.al))}${kpi('MAX DRAWDOWN',f(S.dd),'o')}${kpi('GREEN DAYS',S.pd+' of 6')}${kpi('BEST / WORST DAY',f(S.bestD)+' / '+f(S.worstD))}${kpi('STREAKS',S.ws+' W · '+S.ls+' L')}</div>
- <div class="cpmain"><div class="cptabs">${tabs.map(([a,l])=>`<button data-ct="${a}" class="${CP.tab===a?'on':''}">${l}</button>`).join('')}</div><div class="cpbody">${CP.tab==='side'||CP.tab==='lvr'?(()=>{const r=cpChart(CP.tab,sel);return r.html+(r.note?`<div class="dvtx" style="opacity:.75">${r.note}</div>`:'')})():body}</div></div>`;
+ ${blankCP?'<div class="dvtx" style="padding:20px">Apollo has no data yet. This section stays blank until it goes live.</div>':`<div class="kps">${kpi('NET P&L',f(S.tot),S.tot>=0?'g':'o')}${kpi('TRADES',S.n)}${kpi('WIN RATE',S.wr+'%')}${kpi('PROFIT FACTOR',S.pf===null?'∞':S.pf)}${kpi('EXPECTANCY',f(S.exp)+'/tr')}${kpi('AVG WIN / LOSS',f(S.aw)+' / '+f(S.al))}${kpi('MAX DRAWDOWN',f(S.dd),'o')}${kpi('GREEN DAYS',S.pd+' of 6')}${kpi('BEST / WORST DAY',f(S.bestD)+' / '+f(S.worstD))}${kpi('STREAKS',S.ws+' W · '+S.ls+' L')}</div>
+ <div class="cpmain"><div class="cptabs">${tabs.map(([a,l])=>`<button data-ct="${a}" class="${CP.tab===a?'on':''}">${l}</button>`).join('')}</div><div class="cpbody">${CP.tab==='side'||CP.tab==='lvr'?(()=>{const r=cpChart(CP.tab,sel);return r.html+(r.note?`<div class="dvtx" style="opacity:.75">${r.note}</div>`:'')})():body}</div></div>`}`;
  }
 cpEl.addEventListener('click',e=>{const t=e.target;if(t.closest('#cpx'))return closeCP();const b=t.closest('[data-cb]');if(b){CP.sel=b.dataset.cb==='both'?[0,1]:[+b.dataset.cb];return cpRenderPage()}const c=t.closest('[data-ct]');if(c){CP.tab=c.dataset.ct;return cpRenderPage()}const fb=t.closest('[data-cf]');if(fb){CP.filt=fb.dataset.cf;return cpRenderPage()}const r=t.closest('[data-k][data-b]');if(r){const k=+r.dataset.k,bi=+r.dataset.b;closeCP();return openDV(bi,k)}});
 const cpShow=e=>{const t=e.target.closest&&e.target.closest('[data-tip]');if(!t){cpTip.style.display='none';return}cpTip.textContent=t.dataset.tip;cpTip.style.display='block';const x=Math.min(innerWidth-cpTip.offsetWidth-8,Math.max(8,e.clientX+12));cpTip.style.left=x+'px';cpTip.style.top=Math.max(8,e.clientY-cpTip.offsetHeight-14)+'px'};
