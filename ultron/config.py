@@ -50,6 +50,8 @@ class Settings:
     elevenlabs_speed: float = 1.0
     free_voice: bool = True  # free Microsoft British voice when ElevenLabs is out of credits
     free_voice_name: str = "en-GB-RyanNeural"
+    widget_fire_url: str = ""  # starts the Atlas widget update when new numbers land (widget_watch.py)
+    widget_fire_token: str = ""
     data_dir: Path = field(default_factory=lambda: Path("./data"))
 
     @property
@@ -68,6 +70,10 @@ class Settings:
     @property
     def telegram_configured(self) -> bool:
         return bool(self.telegram_bot_token)
+
+    @property
+    def widget_watch_configured(self) -> bool:
+        return bool(self.widget_fire_url and self.widget_fire_token)
 
     @property
     def db_path(self) -> Path:
@@ -108,6 +114,8 @@ def load_settings(env_file: str | os.PathLike | None = ".env") -> Settings:
         elevenlabs_speed=float(e("ELEVENLABS_SPEED", "") or 1.0),
         free_voice=e("FREE_VOICE", "1").strip().lower() not in ("0", "false", "no", "off"),
         free_voice_name=e("FREE_VOICE_NAME", "").strip() or "en-GB-RyanNeural",
+        widget_fire_url=e("WIDGET_FIRE_URL", "").strip(),
+        widget_fire_token=e("WIDGET_FIRE_TOKEN", "").strip(),
         # Railway tells us where an attached volume is mounted; use it so memory survives updates.
         data_dir=Path(e("RAILWAY_VOLUME_MOUNT_PATH", "") or e("ULTRON_DATA_DIR", "./data")),
     )
