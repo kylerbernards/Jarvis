@@ -1,6 +1,6 @@
 """Watchdog for Kyler's Atlas iPhone widget: when new trading numbers land, refresh the widget.
 
-Atlas writes its results into the Dashboard note. Every minute this looks at the confirmed (FACT)
+Atlas writes its results into the Dashboard note. Every 15 seconds this looks at the confirmed (FACT)
 columns of that note's table. When they change, it starts the Claude scheduled task that updates
 the widget. No AI runs here, and it never trades or changes a note.
 
@@ -21,7 +21,7 @@ from .config import Settings
 from .notes import Notes
 from .store import Store
 
-CHECK_INTERVAL_SECONDS = 60
+CHECK_INTERVAL_SECONDS = 15  # it only reads one small local file
 MAX_TRIES = 3  # per set of numbers, so a wrong token doesn't get retried forever
 FIRE_HOST = "https://api.anthropic.com/"  # the token is never sent anywhere else
 API_VERSION = "2026-10-21"
