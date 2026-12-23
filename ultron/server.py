@@ -52,7 +52,7 @@ from .config import Settings, load_settings
 from .icloud.calendar import MAIN_CALENDAR_NAMES
 from .services import Ultron
 from .store import Store
-from . import improve, learn, telegram, watchers
+from . import improve, learn, telegram, watchers, widget_watch
 
 WATCH_INTERVAL_SECONDS = 600
 REFLECT_INTERVAL_SECONDS = 24 * 3600
@@ -272,6 +272,14 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
             for alert in alerts:
                 await asyncio.to_thread(notify, settings, svc.store, alert)
 
+    async def widget_loop() -> None:
+        while True:
+            await asyncio.sleep(widget_watch.CHECK_INTERVAL_SECONDS)
+            try:
+                await asyncio.to_thread(widget_watch.check, settings, svc.store, svc.notes)
+            except Exception as exc:
+                svc.store.audit("ultron", "watcher_error", f"widget_watch: {exc}")
+
     calendar_check: dict = {"write_test": svc.store.get("calendar.write_test", "not run"),
                             "request_test": svc.store.get("calendar.request_test", "not run"),
                             "default_calendar_is_main": None}
@@ -372,6 +380,8 @@ def create_app(settings: Settings | None = None, svc: Ultron | None = None, brai
             tasks.append(asyncio.create_task(watch_loop()))
             if settings.icloud_configured:
                 tasks.append(asyncio.create_task(reminder_loop()))
+        if settings.widget_watch_configured:
+            tasks.append(asyncio.create_task(widget_loop()))
         async with bridge.session_manager.run():
             yield
         if pending_replies:  # let replies already being written finish before shutting down
