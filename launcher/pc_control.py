@@ -483,6 +483,7 @@ def poll_forever(server_url: str, token: str, pc: PC | None = None, stop: thread
 
     pc = pc or PC()
     stop = stop or threading.Event()
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # one poll every 20 s would flood launcher.log
     base = server_url.rstrip("/")
     headers = {"Authorization": f"Bearer {token}"}
     delay = 2.0
