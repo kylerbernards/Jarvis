@@ -34,8 +34,7 @@ def test_example_config_matches_and_launcher_falls_back_to_approved():
     cfg.read(ROOT / "launcher" / "launcher_config.example.ini")
     assert cfg.getfloat("ultron", "sensitivity") == 12.0
     assert cfg.getfloat("ultron", "min_level") == 0.06
-    src = (ROOT / "launcher" / "ultron_launcher.py").read_text()
-    assert 'fallback=APPROVED_SENSITIVITY' in src and 'fallback=APPROVED_MIN_LEVEL' in src
+    # (2026-12-24: the launcher no longer listens for claps, so only the saved values are locked)
 
 
 def test_talking_in_a_normal_room_does_not_start_ultron():
@@ -253,3 +252,12 @@ def test_ctrl_space_space_starts_ultron():
     src = (ROOT / "launcher" / "ultron_launcher.py").read_text()
     assert "def hotkey_loop" in src and "0x20" in src and "0x11" in src and 'trigger("Ctrl+Space twice")' in src
     assert "threading.Thread(target=hotkey_loop" in src
+
+
+def test_keyboard_shortcut_is_the_only_start():
+    """Kyler 2026-12-24: only Ctrl+Space, Space starts Ultron. No clap, no "Ultron power on", mic never opened by the launcher."""
+    src = (ROOT / "launcher" / "ultron_launcher.py").read_text()
+    listen_part = src.split("def listen(")[1].split("def calibrate")[0]
+    assert "hotkey_loop" in listen_part
+    for banned in ("ClapDetector", "wake_phrase_loop", "sounddevice", "InputStream", "double clap"):
+        assert banned not in listen_part

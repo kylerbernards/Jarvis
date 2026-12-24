@@ -1,7 +1,7 @@
 """Ultron launcher for Windows.
 
 Runs quietly in the background from login (the Claude app doesn't need to be open).
-Three things start Ultron: a double clap, saying "Ultron power on", or Ctrl+Space then Space (hold Ctrl, tap Space twice). Then it:
+Only one thing starts Ultron: the keyboard shortcut Ctrl+Space then Space (hold Ctrl, tap Space twice). No clap, no wake phrase. Then it:
   1. plays a short acknowledgement tone,
   2. opens Ultron's interface full screen (start-up, then the core that greets you and listens).
 Optional (off by default): read the brief aloud with the Windows voice, open the Claude app.
@@ -747,12 +747,8 @@ def start_pc_control(cfg: configparser.SectionProxy) -> bool:
 
 
 def listen(cfg: configparser.SectionProxy) -> None:
-    import sounddevice as sd  # needs a microphone; imported here so the rest can be tested anywhere
-
-    detector = ClapDetector(sensitivity=cfg.getfloat("sensitivity", fallback=APPROVED_SENSITIVITY),
-                            min_level=cfg.getfloat("min_level", fallback=APPROVED_MIN_LEVEL),
-                            max_clap_len=cfg.getfloat("max_clap_len", fallback=0.2),
-                            max_mismatch=cfg.getfloat("max_mismatch", fallback=8.0))
+    """Kyler 2026-12-24: the ONLY thing that starts Ultron is the keyboard shortcut (Ctrl+Space, Space).
+    No clap listening, no "Ultron power on", so the launcher never opens the microphone."""
     busy = threading.Event()
     lock = threading.Lock()
 
@@ -764,38 +760,14 @@ def listen(cfg: configparser.SectionProxy) -> None:
         LOG.info("Starting Ultron (%s)", why)
         threading.Thread(target=start_up, args=(cfg, busy), daemon=True).start()
 
-    loudest = {"level": 0.0, "since": time.monotonic()}
-    mic_watch = MicWatch()
-
-    def on_audio(indata, frames, time_info, status) -> None:
-        level = float(np.sqrt(np.mean(np.square(indata[:, 0]))))
-        now = time.monotonic()
-        loudest["level"] = max(loudest["level"], level)
-        if now - loudest["since"] >= 30:  # a heartbeat in launcher.log, for tuning
-            LOG.info("Mic: background %.5f, loudest %.5f in the last 30 s", detector.background(), loudest["level"])
-            if mic_watch.update(loudest["level"]):
-                # log only: Ultron must never speak on its own (Kyler 2026-12-02: it "tried talking" with no tab open)
-                LOG.warning("The microphone has been silent for a minute: muted or unplugged?")
-            loudest.update(level=0.0, since=now)
-        hit = detector.feed(level, now)
-        if detector.last_note:
-            LOG.info("Clap check: %s", detector.last_note)
-            detector.last_note = ""
-        if hit:
-            trigger("double clap")
-
-    if cfg.getboolean("wake_phrase_on", fallback=True) and sys.platform == "win32":
-        threading.Thread(target=wake_phrase_loop, args=(cfg, trigger), daemon=True).start()
-    if cfg.getboolean("hotkey_on", fallback=True) and sys.platform == "win32":
-        threading.Thread(target=hotkey_loop, args=(trigger,), daemon=True).start()
     if sys.platform == "win32":
+        threading.Thread(target=hotkey_loop, args=(trigger,), daemon=True).start()
         threading.Thread(target=test_file_loop, args=(trigger,), daemon=True).start()
     if cfg.getboolean("pc_control_on", fallback=True) and sys.platform == "win32":
         start_pc_control(cfg)
-    LOG.info("Listening for a double clap. Ctrl+C to stop.")
-    with sd.InputStream(channels=1, samplerate=SAMPLE_RATE, blocksize=BLOCK, dtype="float32", callback=on_audio):
-        while True:
-            time.sleep(1)
+    LOG.info("Waiting for Ctrl+Space, Space. Ctrl+C to stop.")
+    while True:
+        time.sleep(1)
 
 
 def calibrate(seconds: int = 10) -> None:
